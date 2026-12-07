@@ -1,0 +1,188 @@
+<section class="step" id="step-7">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 7</span>
+      <span class="chip">~2.5 hours</span>
+      <span class="chip">orchestration</span>
+    </div>
+    <h2><span class="step-num">07</span> Orchestrate the run</h2>
+    <p class="lede">
+      Four commands in the right order is not a pipeline — it is a checklist you will eventually do
+      wrong at 6am. Make it one command that logs what it did, and fails loudly when a step fails.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>Steps as data: a registry that defines order and identity</li>
+        <li>Run logging — the table you will thank yourself for</li>
+        <li>Fail-fast behaviour and exit codes, which is what schedulers actually read</li>
+        <li>How this maps onto Airflow DAGs and dbt runs later</li>
+      </ul>
+    </div>
+
+    <h3>Why bother with a runner</h3>
+    <p>
+      Right now, a successful run means you remembered four commands, in order, in the right
+      directory. Three things go wrong with that, and all of them go wrong in production:
+    </p>
+    <ul>
+      <li>You skip a step (transform before load) and get a stale number instead of an error</li>
+      <li>A step fails, the shell carries on, and the dashboard gets published with yesterday's data</li>
+      <li>Nobody can answer "did last night's run work?" without you</li>
+    </ul>
+    <p>
+      A scheduler in a real stack (Airflow, Dagster, Prefect, cron) is mostly these three things plus
+      retries. Build the small version now and the big version stops being mysterious.
+    </p>
+
+    <h3>The runner</h3>
+
+    {{code:versions/pipeline_before_enrich.py|src/pipeline.py}}
+
+    <p>Points worth internalising:</p>
+    <ul>
+      <li><strong><code>STEPS</code> is the dependency graph.</strong> Order in the list is execution
+        order. In Airflow this is the same information expressed as <code>a &gt;&gt; b &gt;&gt; c</code>.</li>
+      <li><strong>Each step returns a dict.</strong> Row counts, files landed, currencies fetched. It
+        gets written to the run log, so the history is quantitative, not just "success".</li>
+      <li><strong>One <code>run_id</code> for the whole run.</strong> Every step of one execution shares
+        it, so you can group the log by run later.</li>
+      <li><strong><code>return 1</code> on failure.</strong> The scheduler reads the exit code, not the
+        pretty output. Exit 0 means "trust last night's data".</li>
+    </ul>
+
+    <h3>Run it</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>cp versions/pipeline_before_enrich.py src/pipeline.py
+python -m src.pipeline run</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>run 20261206T193102
+-&gt; ingest: Land new export files in the lake ... <span class="ok">ok</span> {'files_seen': 31, 'files_landed': 0, 'files_skipped': 31}
+-&gt; load: Load lake files into the raw schema ... <span class="ok">ok</span> {'raw_orders': 1500, 'raw_products': 9}
+-&gt; transform: Build staging models, dimensions, facts and marts ... <span class="ok">ok</span> {'staging.stg_orders': 1217, ...}
+run 20261206T193102 succeeded</pre>
+    </figure>
+
+    <p>Then ask the pipeline what it has been doing:</p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.pipeline status</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>run_id             step         status     started_at
+20261206T193102    transform    succeeded  2026-12-06 19:31:02
+20261206T193102    load         succeeded  2026-12-06 19:31:02
+20261206T193102    ingest       succeeded  2026-12-06 19:31:01</pre>
+    </figure>
+
+    <p>
+      That table is the difference between "I think it ran" and "it ran, at 19:31, and here is what
+      each step reported".
+    </p>
+
+    <h3>Break it on purpose</h3>
+    <p>
+      Move one model file out of the way and run the pipeline again. This is the behaviour you are
+      really buying with an orchestrator:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>mv src/models/mart_daily_revenue.sql /tmp/
+python -m src.pipeline run --from transform; echo "exit code: $?"
+mv /tmp/mart_daily_revenue.sql src/models/</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>run 20261206T193155
+-&gt; transform: Build staging models, dimensions, facts and marts ... <span class="warn">FAILED</span>
+
+transform failed: FileNotFoundError: [Errno 2] No such file or directory:
+'/your/path/bike-pipeline/src/models/mart_daily_revenue.sql'
+exit code: <span class="warn">1</span></pre>
+    </figure>
+
+    <p>
+      Three things happened, and all three are the point: it stopped instead of continuing, it exited
+      non-zero, and it recorded the failure with the exception message. Run
+      <code>python -m src.pipeline status</code> and you will see the <code>failed</code> row too.
+    </p>
+
+    <p>
+      <code>--from</code> and <code>--only</code> exist for the other half of the job: rerunning a
+      single step after a fix, without repeating the expensive ones.
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.pipeline run --from transform
+python -m src.pipeline run --only transform</code></pre>
+    </figure>
+
+    <div class="callout why">
+      <span class="tag">Why fail-fast, not "keep going"</span>
+      <p>
+        If transform fails, anything built on top of it is either stale or missing. Continuing turns
+        one visible failure into several invisible ones. Fail fast, loudly, with a non-zero exit code,
+        and let the scheduler retry or page someone.
+      </p>
+    </div>
+
+    <h3>Put it on a schedule</h3>
+    <p>
+      Any scheduler works, as long as it can run a command and read an exit code. The plainest one is
+      cron (macOS/Linux):
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal — crontab -e<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>mkdir -p logs
+0 5 * * * cd /absolute/path/to/bike-pipeline &amp;&amp; .venv/bin/python -m src.pipeline run &gt;&gt; logs/pipeline.log 2&gt;&amp;1</code></pre>
+    </figure>
+
+    <p>
+      On Windows use Task Scheduler, or skip straight to step 11 where GitHub Actions runs it in the
+      cloud on the same cron syntax. Note the absolute path and the redirect: a scheduler starts in
+      its own working directory with barely any environment, which is the number one reason cron jobs
+      "work when I run them" and fail at 5am.
+    </p>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — overlapping runs</span>
+      <p>
+        Cron does not check whether last night's run finished. Two concurrent runs both writing
+        <code>raw.orders</code> will collide (DuckDB allows one writer). Real orchestrators have
+        <code>max_active_runs</code> for exactly this. For now, know that this is why that setting
+        exists.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s7-a"><span class="box"></span><span class="text"><code>python -m src.pipeline run</code> executes all three steps under one run id</span></label>
+      <label class="check"><input type="checkbox" data-id="s7-b"><span class="box"></span><span class="text"><code>python -m src.pipeline status</code> shows the history, newest first</span></label>
+      <label class="check"><input type="checkbox" data-id="s7-c"><span class="box"></span><span class="text">You broke the transform step on purpose and saw <code>exit code: 1</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s7-d"><span class="box"></span><span class="text">A <code>failed</code> row appears in <code>meta.pipeline_runs</code> with the error message</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: pipeline runner with run log and step selection"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-6"><span class="dir">← Previous</span><span class="title">06 Model the marts</span></a>
+      <a class="next" href="#step-8"><span class="dir">Next →</span><span class="title">08 Go incremental</span></a>
+    </div>
+  </div>
+</section>

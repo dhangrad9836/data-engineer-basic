@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walkthrough — Data Engineering Field Guide</title>
+<meta name="description" content="The full 12-step walkthrough: build a batch data pipeline from CSV exports to a published dashboard, with Python, SQL and DuckDB.">
+<link rel="stylesheet" href="assets/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b1017'/><path d='M8 21l6-10 4 6 6-9' stroke='%237ce38b' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap inner">
+    <a class="brand" href="index.html">
+      <span class="mark">▚</span>
+      <span class="word">Data Eng · Field Guide</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="index.html">Overview</a>
+      <a href="walkthrough.html" aria-current="page">Walkthrough</a>
+      <a href="reference.html">Reference</a>
+    </nav>
+  </div>
+</header>
+
+<div class="doc-topbar">
+  <div class="wrap inner">
+    <button class="toc-toggle" type="button" aria-expanded="false" aria-controls="toc">Contents</button>
+    <span class="label">Progress</span>
+    <div class="progress-track" role="progressbar" aria-label="Steps completed" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0">
+      <div class="progress-fill"></div>
+    </div>
+    <span class="progress-text">0 / 12 steps</span>
+  </div>
+</div>
+
+<main id="main">
+  <div class="wrap doc-layout">
+
+    <nav class="toc" id="toc" aria-label="Steps">
+      <h2>Twelve steps</h2>
+      <ol>
+        <li><a href="#step-1" data-step="step-1"><span class="n">01</span><span>Set up the project</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-2" data-step="step-2"><span class="n">02</span><span>Generate the sources</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-3" data-step="step-3"><span class="n">03</span><span>Land files in a lake</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-4" data-step="step-4"><span class="n">04</span><span>Load into the warehouse</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-5" data-step="step-5"><span class="n">05</span><span>Write staging models</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-6" data-step="step-6"><span class="n">06</span><span>Model the marts</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-7" data-step="step-7"><span class="n">07</span><span>Orchestrate the run</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-8" data-step="step-8"><span class="n">08</span><span>Go incremental</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-9" data-step="step-9"><span class="n">09</span><span>Enrich with an API</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-10" data-step="step-10"><span class="n">10</span><span>Add quality gates</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-11" data-step="step-11"><span class="n">11</span><span>Serve on Pages</span><span class="tick">✓</span></a></li>
+        <li><a href="#step-12" data-step="step-12"><span class="n">12</span><span>Document &amp; defend</span><span class="tick">✓</span></a></li>
+      </ol>
+      <p class="toc-foot">
+        Checkpoints are saved in this browser only.<br>
+        Stuck on an error? <a href="reference.html#troubleshooting">Troubleshooting</a>.
+      </p>
+    </nav>
+
+    <div class="doc-body">
+
+      <header style="padding-bottom: 8px">
+        <span class="eyebrow"><span class="pulse"></span>Bluebird Bikes · order pipeline</span>
+        <h1 class="display" style="font-size: clamp(1.9rem, 3.6vw, 2.9rem); margin-bottom: 18px">
+          The walkthrough
+        </h1>
+        <p class="sub" style="max-width: 66ch">
+          Twelve steps, in order. Each one ends with a checkpoint you can see with your own eyes and
+          a commit you can push. The pipeline does not work until every checkpoint passes, and that is
+          on purpose — the failure is the lesson.
+        </p>
+        <div class="callout why-not" style="margin-bottom: 8px">
+          <span class="tag">Read this first</span>
+          <p>
+            Commands assume you are at the root of your project, with the virtual environment
+            activated. If a command says <code>python</code>, it means the <code>python</code> inside
+            <code>.venv</code>. On macOS and Linux you can also write <code>python3</code>.
+          </p>
+        </div>
+      </header>
+
+{{steps}}
+
+      <section id="finished" style="margin-top: 8px; border-top: 1px solid var(--line); padding-top: 48px">
+        <span class="step-meta"><span class="chip accent">done</span></span>
+        <h2 style="font-size: clamp(1.5rem, 2.6vw, 2rem); margin: 14px 0 12px">What you have now</h2>
+        <p class="lede" style="color: var(--muted); max-width: 68ch">
+          A repository that ingests files exactly once, loads them into a layered warehouse, models
+          them into a star schema, watches itself for bad data, publishes a dashboard, and runs on a
+          schedule. That is the shape of nearly every batch pipeline you will meet in the next five
+          years — only the tools change.
+        </p>
+        <div class="grid grid-2" style="margin-top: 26px">
+          <div class="card">
+            <span class="num">NEXT 30 MINUTES</span>
+            <h3>Walk someone through it</h3>
+            <p>
+              Open the repo with a friend or a rubber duck and explain your pipeline in five minutes
+              without notes. Wherever you get stuck is the next thing to learn.
+            </p>
+          </div>
+          <div class="card">
+            <span class="num">NEXT WEEK</span>
+            <h3>Make it harder on purpose</h3>
+            <p>
+              <a href="reference.html#stretch">Stretch goals</a> in the reference: late-arriving
+              refunds, a second source, backfills, an alert when a run fails.
+            </p>
+          </div>
+        </div>
+        <div class="pager">
+          <a href="reference.html">
+            <span class="dir">← Reference</span>
+            <span class="title">Cheatsheets, glossary, troubleshooting</span>
+          </a>
+          <a class="next" href="index.html">
+            <span class="dir">Overview →</span>
+            <span class="title">Back to the project brief</span>
+          </a>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap inner">
+    <div>
+      <div class="mono">Data Engineering Field Guide</div>
+      <div style="margin-top:6px">Built as a static site. 12 steps, ~30 hours.</div>
+    </div>
+    <div class="mono">
+      <a href="index.html">Overview</a> ·
+      <a href="reference.html">Reference</a>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js" defer></script>
+</body>
+</html>

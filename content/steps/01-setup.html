@@ -1,0 +1,182 @@
+<section class="step" id="step-1">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 1</span>
+      <span class="chip">~2 hours</span>
+      <span class="chip">setup</span>
+    </div>
+    <h2><span class="step-num">01</span> Set up the project</h2>
+    <p class="lede">
+      Create the repository, install three dependencies, and prove that your warehouse can answer a
+      query. Nothing about data engineering yet — but by the end of this step you will have a place
+      for everything, which is most of the battle.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>How a data project's folders map onto the stages of a pipeline</li>
+        <li>Why the warehouse is a separate thing from the source files</li>
+        <li>What "schemas" are, and why we start with four of them</li>
+        <li>How to keep generated files out of git before they become a problem</li>
+      </ul>
+    </div>
+
+    <h3>Create the repository</h3>
+    <p>
+      One repo, one project, twelve commits. Make the folder and initialise git:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>mkdir bike-pipeline &amp;&amp; cd bike-pipeline
+git init
+mkdir -p src/models tests data/raw_exports data/reference versions</code></pre>
+    </figure>
+
+    <p>
+      That layout is not decoration. Files arriving from the storefront go in
+      <code>data/raw_exports/</code>. Our own copies go in <code>data/lake/</code>. The database
+      file goes in <code>data/warehouse/</code>. Everything that produces them lives under
+      <code>src/</code>. When a folder's purpose is obvious from its name, you have one less thing to
+      remember at 5pm on a Friday.
+    </p>
+
+    <h3>Install the dependencies</h3>
+    <p>
+      Three packages, all of them doing real work:
+    </p>
+    <ul>
+      <li><code>duckdb</code> — the SQL engine and the warehouse, as a single file</li>
+      <li><code>requests</code> — for the rates API in step 10</li>
+      <li><code>pytest</code> — to pin the behaviour you don't want to break</li>
+    </ul>
+
+    {{code:requirements.txt}}
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt</code></pre>
+    </figure>
+
+    <p>
+      A virtual environment keeps these packages out of your system Python. You will not notice it
+      working until the day you skip it and something breaks — activate it every session (your
+      terminal prompt shows <code>(.venv)</code> when it is active).
+    </p>
+
+    <h3>Ignore what you generate</h3>
+    <p>
+      Anything the pipeline produces should be reproducible from the code plus the source files. If
+      you commit the warehouse file, you will spend an afternoon resolving a merge conflict inside a
+      binary.
+    </p>
+
+    {{code:.gitignore}}
+
+    <h3>Give the code a home</h3>
+    <p>
+      Two small files. <code>config.py</code> holds every path in one place so no module ever builds
+      its own; <code>db.py</code> is the only file that knows how to open the warehouse.
+    </p>
+
+    {{code:src/__init__.py}}
+
+    {{code:src/config.py}}
+
+    <p>
+      Notice <code>PROJECT_ROOT</code>: it is derived from this file's own location, so every path
+      works no matter which directory you run a command from. This one line will save you from a
+      hundred <code>FileNotFoundError</code>s.
+    </p>
+
+    {{code:src/db.py}}
+
+    <p>
+      Four schemas, four jobs:
+    </p>
+
+    <div class="table-wrap" style="margin: 20px 0">
+      <table>
+        <thead><tr><th>Schema</th><th>Holds</th><th>Rule</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">raw</td><td>Data exactly as it landed, every column text</td><td>Never edited by hand</td></tr>
+          <tr><td class="mono">staging</td><td>Typed, cleaned, deduplicated, one row per thing</td><td>No business logic</td></tr>
+          <tr><td class="mono">marts</td><td>Dimensions, facts and business-facing tables</td><td>What analysts query</td></tr>
+          <tr><td class="mono">meta</td><td>Run history and quality results</td><td>How the pipeline watches itself</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Prove it works</h3>
+    <p>
+      The first real moment: ask the warehouse a question and get an answer back.
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal — first query<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+print(con.execute("select current_date as today, version() as engine").fetchall())
+print(con.execute("select schema_name from information_schema.schemata order by 1").fetchall())
+con.close()
+PY</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>[<span class="ok">(datetime.date(2026, 12, 6), 'v2.0.1')</span>]
+[('information_schema',), ('main',), ('marts',), ('meta',), ('raw',), ('staging',), ('temp',)]</pre>
+    </figure>
+
+    <p>
+      You now have a database. It is empty, it is a single file at
+      <code>data/warehouse/bikes.duckdb</code>, and it is yours.
+    </p>
+
+    <div class="callout why">
+      <span class="tag">Why DuckDB</span>
+      <p>
+        A traditional warehouse (Snowflake, BigQuery) is a service you connect to. DuckDB is the same
+        SQL, in a file, with no server to run. That matters for a two-week project: you can drop it
+        in a git-ignored folder, query it at full speed, and later move the same SQL to a real
+        warehouse with minor changes. The modelling skills are identical — only the connection string
+        changes.
+      </p>
+    </div>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha</span>
+      <p>
+        Run <code>python -m src.ingest</code> style commands from the project root, not from inside
+        <code>src/</code>. The <code>-m</code> flag means "run this module as part of the package",
+        and the package starts at the folder containing <code>src/</code>. If you see
+        <code>ModuleNotFoundError: No module named 'src'</code>, you are in the wrong directory.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s1-a"><span class="box"></span><span class="text">Your prompt shows <code>(.venv)</code> and <code>python --version</code> prints 3.11 or newer</span></label>
+      <label class="check"><input type="checkbox" data-id="s1-b"><span class="box"></span><span class="text">The query above prints a date, the DuckDB version, and your four schemas</span></label>
+      <label class="check"><input type="checkbox" data-id="s1-c"><span class="box"></span><span class="text"><code>data/warehouse/bikes.duckdb</code> exists and <code>git status</code> does not list it</span></label>
+      <label class="check"><input type="checkbox" data-id="s1-d"><span class="box"></span><span class="text">You have read the four schema rules and can say what belongs in each</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "chore: project skeleton, config and db helpers"</code>
+    </p>
+
+    <div class="pager">
+      <a href="index.html"><span class="dir">← Before you start</span><span class="title">Project overview</span></a>
+      <a class="next" href="#step-2"><span class="dir">Next →</span><span class="title">02 Generate the sources</span></a>
+    </div>
+  </div>
+</section>

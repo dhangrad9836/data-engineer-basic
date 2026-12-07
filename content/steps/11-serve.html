@@ -1,0 +1,140 @@
+<section class="step" id="step-11">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 11</span>
+      <span class="chip">~2.5 hours</span>
+      <span class="chip">serving</span>
+    </div>
+    <h2><span class="step-num">11</span> Serve it on GitHub Pages</h2>
+    <p class="lede">
+      A mart nobody can see is a table. Export it as JSON, draw it with a page that has no
+      dependencies, and let GitHub Actions refresh it nightly.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>The last mile of a pipeline: how data reaches a person who is not you</li>
+        <li>Exporting a mart as a versioned, reviewable artifact (<code>docs/data.json</code>)</li>
+        <li>Publishing static files, and why no server is needed</li>
+        <li>Running the pipeline on a schedule in CI — and committing the result</li>
+      </ul>
+    </div>
+
+    <h3>Export the mart</h3>
+    <p>
+      GitHub Pages serves static files. So "serving" this data means writing it out as JSON that a
+      page can fetch. That also gives you something genuinely useful: a diffable artifact in git, so
+      every dashboard change has a commit behind it.
+    </p>
+
+    {{code:src/export.py}}
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.export</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>{'days': 30, 'net_revenue_eur': 901246.36, 'written': 'data.json'}</pre>
+    </figure>
+
+    <p>
+      Those two numbers are the answer to the finance question, and they came out of a mart you can
+      defend. Everything after this is presentation.
+    </p>
+
+    <h3>The dashboard page</h3>
+    <p>
+      One HTML file, no frameworks, no CDN, no build step. It fetches <code>data.json</code> and draws
+      a line chart in SVG plus a bar list. Copy it to <code>docs/index.html</code>.
+    </p>
+
+    {{code:docs/index.html|docs/index.html}}
+
+    <h3>Look at it locally</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m http.server -d docs 8000</code></pre>
+    </figure>
+
+    <p>
+      Open <code>http://localhost:8000</code>. You should see three KPI cards, a line for daily net
+      revenue in EUR, and a bar per category. If the page says it could not load <code>data.json</code>,
+      you have not run <code>python -m src.export</code> — and note that opening the file directly by
+      double-clicking it will not work either, because <code>fetch()</code> needs a real HTTP origin.
+    </p>
+
+    <div class="callout why">
+      <span class="tag">Why a static export, not a BI tool</span>
+      <p>
+        In a real job you would point Metabase, Superset or Looker at the warehouse and let it query
+        live. For a portfolio project, a static page has three advantages: it costs nothing, it is
+        visible in one click to anyone with the URL, and it forces you to define exactly which numbers
+        matter. The modelling skills are the same; the serving layer is the disposable part.
+      </p>
+    </div>
+
+    <h3>Run it on a schedule</h3>
+    <p>
+      GitHub Actions runs the pipeline in the cloud and commits the refreshed JSON. The Pages site
+      then serves the new file on the next request — no deploy step, no server.
+    </p>
+
+    {{code:.github/workflows/pipeline.yml}}
+
+    <p>
+      The <code>permissions: contents: write</code> block is what lets the job push the commit;
+      without it, <code>git push</code> fails with a 403. The <code>generate_sources</code> step stands
+      in for the storefront — delete it the day your data really arrives from somewhere.
+    </p>
+
+    <h3>Publish</h3>
+    <ol>
+      <li>Push the repository to GitHub:
+        <code>git remote add origin git@github.com:&lt;you&gt;/bike-pipeline.git</code>, then
+        <code>git push -u origin main</code>.</li>
+      <li>Repo → <strong>Settings → Pages</strong> → Source: <strong>Deploy from a branch</strong> →
+        branch <code>main</code>, folder <code>/docs</code> → Save.</li>
+      <li>Repo → <strong>Actions</strong> → <em>nightly-pipeline</em> → <strong>Run workflow</strong> to
+        trigger the first run without waiting for 05:00 UTC.</li>
+    </ol>
+    <p>
+      Your dashboard is then at <code>https://&lt;you&gt;.github.io/bike-pipeline/</code>. The first
+      deploy takes a minute or two; if you get a 404, check that Pages points at <code>/docs</code> and
+      that <code>docs/index.html</code> is actually committed.
+    </p>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — committing generated data</span>
+      <p>
+        Normally you do not commit build output. Here <code>docs/data.json</code> is the product, and
+        the workflow commits it deliberately, because that is what Pages serves. Notice the pattern in
+        the workflow: <code>git diff --cached --quiet &amp;&amp; echo "no changes" || git commit …</code>,
+        so a run that produces identical numbers does not create an empty commit every night.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s11-a"><span class="box"></span><span class="text"><code>python -m src.export</code> writes <code>docs/data.json</code> with 30 daily rows</span></label>
+      <label class="check"><input type="checkbox" data-id="s11-b"><span class="box"></span><span class="text">The dashboard renders locally at <code>http://localhost:8000</code> with a chart and category bars</span></label>
+      <label class="check"><input type="checkbox" data-id="s11-c"><span class="box"></span><span class="text">The Actions workflow runs green, and commits a refreshed <code>docs/data.json</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s11-d"><span class="box"></span><span class="text">Your published URL loads the dashboard without a 404</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: export marts to a static dashboard on GitHub Pages"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-10"><span class="dir">← Previous</span><span class="title">10 Add quality gates</span></a>
+      <a class="next" href="#step-12"><span class="dir">Next →</span><span class="title">12 Document &amp; defend</span></a>
+    </div>
+  </div>
+</section>

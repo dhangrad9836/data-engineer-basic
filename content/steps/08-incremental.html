@@ -1,0 +1,221 @@
+<section class="step" id="step-8">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 8</span>
+      <span class="chip">~3 hours</span>
+      <span class="chip">incremental</span>
+    </div>
+    <h2><span class="step-num">08</span> Go incremental</h2>
+    <p class="lede">
+      Full refresh is the correct default until it isn't. Replace it with a load that only touches the
+      files that changed — and that can be replayed safely when something goes wrong.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>Why full refresh stops scaling, and what it costs you while it still works</li>
+        <li>The delete-then-insert pattern: bounded work, replay-safe</li>
+        <li>Watermarks: how to ask "how far did we get?"</li>
+        <li>How to prove a load is idempotent instead of assuming it</li>
+      </ul>
+    </div>
+
+    <h3>What's wrong with what you have</h3>
+    <p>
+      Your loader rebuilds <code>raw.orders</code> from all 30 files on every run. At this size it
+      takes about a second, and you could ship it. Three reasons not to:
+    </p>
+    <ul>
+      <li><strong>Work grows with history, not with new data.</strong> A year of files means 365 files
+        re-read to pick up one new day.</li>
+      <li><strong>The table disappears and reappears.</strong> In a real warehouse, anything querying
+        mid-refresh sees a half-built table. Warehouses do this with a swap; you should not do it with
+        a window of visible emptiness.</li>
+      <li><strong>You cannot replay one day cheaply.</strong> Fixing a bad partition means reloading
+        everything — which is exactly when you don't want a long job.</li>
+    </ul>
+
+    <h3>The pattern: delete, then insert</h3>
+    <p>
+      Not "append what's missing" — that is what causes duplicates when a file is re-delivered.
+      Instead: for every file currently in the lake, delete its rows from the table, then insert them
+      again. A file's rows are always exactly one copy.
+    </p>
+    <p>
+      The work is bounded by the size of the lake, not by your history, and running it twice is
+      harmless by construction: the second run deletes what the first inserted and puts it back.
+    </p>
+
+    {{code:src/load.py}}
+
+    <p>Read <code>load_orders()</code> once more, in order:</p>
+    <ol>
+      <li>Build a temp view of every file in the lake, with <code>_source_file</code> derived from the
+        path. Nothing is written yet.</li>
+      <li><code>DELETE FROM raw.orders WHERE _source_file IN (…)</code> — remove exactly the files we
+        are about to load.</li>
+      <li><code>INSERT … SELECT</code> — put them back, with <code>now()</code> as
+        <code>_loaded_at</code>.</li>
+    </ol>
+    <p>
+      Both statements run in the same connection, so no other reader can observe the gap between them.
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>cp src/load.py /tmp/load_full_refresh_backup.py
+python -m src.load
+python -m src.load</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>{'raw_orders': 1500, 'raw_products': 9}
+{'raw_orders': 1500, 'raw_products': 9}</pre>
+    </figure>
+
+    <p>
+      Same count twice. But "the count is the same" is a weak test — a duplicate inserted twice and a
+      delete that removed the wrong rows could both still land on 1,500. Test the property that
+      actually matters: every row in the lake appears in the warehouse exactly once.
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal — is the load actually idempotent?<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+print(con.execute("""
+    select (select count(*) from raw.orders)                          as loaded_rows,
+           (select count(*) from read_csv('data/lake/orders/*/*.csv',
+                    all_varchar = true, hive_partitioning = true))    as lake_rows,
+           (select count(distinct _source_file) from raw.orders)      as files
+""").fetchall())
+con.close()
+PY</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>[(1500, 1500, 30)]</pre>
+    </figure>
+
+    <p>
+      1,500 rows in the lake, 1,500 in the table, 30 files accounted for. (Raw still contains the
+      duplicate line items on purpose — removing those is staging's job, not loading's.) Run the
+      loader a third time and those three numbers do not move.
+    </p>
+
+    <h3>Prove it with new data</h3>
+    <p>
+      Simulate the storefront dropping a new file today. It contains one line item — an order id you
+      have never seen, so it will not be deduplicated away:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+import datetime as dt
+import pathlib
+
+source = sorted(pathlib.Path("data/raw_exports").glob("orders_*.csv"))[-1]
+header, first = source.read_text().splitlines()[:2]
+extra = first.replace(first.split(",")[0], "ORD-DELTA-0001", 1)
+target = source.with_name(f"orders_{dt.date.today():%Y-%m-%d}_delta.csv")
+target.write_text("\n".join([header, extra]) + "\n")
+print(f"wrote {target.name}")
+PY</code></pre>
+    </figure>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.pipeline run</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>run 20261206T193823
+-&gt; ingest: Land new export files in the lake ... <span class="ok">ok</span> {'files_seen': 32, 'files_landed': 1, 'files_skipped': 31}
+-&gt; load: Load lake files into the raw schema ... <span class="ok">ok</span> {'raw_orders': <span class="ok">1501</span>, 'raw_products': 9}
+-&gt; transform: Build staging models, dimensions, facts and marts ... <span class="ok">ok</span> {'staging.stg_orders': <span class="ok">1218</span>, ...}
+run 20261206T193823 succeeded</pre>
+</figure>
+
+    <p>
+      One new file, one new raw row, one new staged row. Not thirty-one files re-ingested, and not
+      1,501 rows delivered on top of the old ones.
+    </p>
+
+    <h3>Watermarks</h3>
+    <p>
+      "How far did we get?" is a question every pipeline has to answer. The cheap version is in the run
+      log already, as row counts. The explicit version:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+print(con.execute("""
+    select max(_loaded_at)      as last_loaded_at,
+           count(distinct dt)   as partitions,
+           cast(max(dt) as varchar) as newest_partition
+    from raw.orders
+""").fetchall())
+con.close()
+PY</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>[(datetime.datetime(2026, 12, 6, 19, 38, 23, 145210), 31, '2026-12-06')]</pre>
+    </figure>
+
+    <p>
+      31 partitions — 30 days plus today's delta file — and the timestamp of the last successful load.
+      Those two numbers are your watermark. In a pipeline that reads from an API or a database instead
+      of files, the watermark is usually the only thing standing between you and a full re-download.
+    </p>
+
+    <div class="callout why">
+      <span class="tag">Why not just <code>MERGE</code>?</span>
+      <p>
+        A <code>MERGE</code> (upsert) is the right tool when rows change in place and you must keep
+        historical versions. Here the lake files are immutable and a re-delivered file should replace
+        its rows wholesale — delete-then-insert says that directly, in two statements you can read.
+        Pick the pattern that matches your source's contract; do not pick the fanciest one.
+      </p>
+    </div>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — delete without insert</span>
+      <p>
+        If the process dies between the <code>DELETE</code> and the <code>INSERT</code>, those rows are
+        gone until the next successful run. That is acceptable <em>because</em> the next run is safe to
+        replay: it recomputes from the lake. This is the argument for keeping the lake even when the
+        warehouse is authoritative — the lake is how you rebuild.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s8-a"><span class="box"></span><span class="text">Running <code>python -m src.load</code> twice gives 1500 both times</span></label>
+      <label class="check"><input type="checkbox" data-id="s8-b"><span class="box"></span><span class="text">Loaded rows equal lake rows: <code>[(1500, 1500, 30)]</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s8-c"><span class="box"></span><span class="text">Adding one delta file gives <code>files_landed: 1</code> and exactly one extra raw row</span></label>
+      <label class="check"><input type="checkbox" data-id="s8-d"><span class="box"></span><span class="text">You can explain why delete-then-insert beats append</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: incremental, replay-safe load into raw"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-7"><span class="dir">← Previous</span><span class="title">07 Orchestrate the run</span></a>
+      <a class="next" href="#step-9"><span class="dir">Next →</span><span class="title">09 Enrich with an API</span></a>
+    </div>
+  </div>
+</section>

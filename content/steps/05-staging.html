@@ -1,0 +1,212 @@
+<section class="step" id="step-5">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 5</span>
+      <span class="chip">~3 hours</span>
+      <span class="chip">transformation</span>
+    </div>
+    <h2><span class="step-num">05</span> Write staging models</h2>
+    <p class="lede">
+      Turn 1,500 rows of text into 1,217 rows of typed, deduplicated line items — and be able to
+      explain exactly where the other 283 went.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>Why transformations live in SQL files instead of Python functions</li>
+        <li><code>try_cast</code>: turning bad data into NULLs instead of crashes</li>
+        <li>Normalising keys (<code>trim</code>, <code>upper</code>) before you deduplicate</li>
+        <li>Deduplication with <code>row_number() over (partition by …)</code></li>
+      </ul>
+    </div>
+
+    <h3>One model, one file, one table</h3>
+    <p>
+      Each <code>.sql</code> file in <code>src/models/</code> is a <code>SELECT</code> that produces
+      one table. A small runner wraps it in <code>CREATE OR REPLACE TABLE</code>. That's it — no
+      templating language, no magic. This is the core idea behind dbt, and you will recognise all of
+      it if you meet dbt later.
+    </p>
+    <p>
+      Why SQL files instead of Python? Because a transformation is a <em>declaration</em> of what the
+      output should be, and someone else can read it, review it, and diff it. Your future self is
+      that someone.
+    </p>
+
+    {{code:versions/transform_staging_only.py|src/transform.py}}
+
+    <p>
+      <code>MODELS</code> is the dependency order. A model may only reference tables above it. When
+      the list grows in step 6, this ordering is the only thing stopping you from querying a table
+      that doesn't exist yet.
+    </p>
+
+    <h3>The orders model</h3>
+    <p>
+      Four stages in one query: read, clean, validate, deduplicate. Read it top to bottom — that is
+      how it executes.
+    </p>
+
+    {{code:src/models/stg_orders.sql}}
+
+    <p>Three decisions worth pausing on.</p>
+
+    <h4>1. <code>try_cast</code> instead of <code>cast</code></h4>
+    <p>
+      <code>cast('not-a-date' as timestamp)</code> raises an error and kills the query. Two bad rows in
+      one file would take the whole pipeline down. <code>try_cast</code> returns
+      <code>NULL</code> instead, so the bad row reaches the <code>validated</code> step, gets filtered
+      out, and gets <em>counted</em> by the quality checks in step 10. Bad data should be visible, not
+      fatal.
+    </p>
+
+    <h4>2. Clean the key before you deduplicate</h4>
+    <p>
+      <code>' BK-1001 '</code> and <code>'BK-1001'</code> are the same product with different bytes.
+      If you deduplicate first, you keep both. Trim and upper-case <em>first</em>, then deduplicate.
+      Order matters, and this is the order that works.
+    </p>
+
+    <h4>3. Negative quantity is not an error</h4>
+    <p>
+      Refunds are real rows with <code>quantity &lt; 0</code> and <code>status = 'refunded'</code>.
+      A naive <code>where quantity &gt; 0</code> would silently delete every refund and overstate
+      revenue. The filter here excludes only <code>0</code>, which is a genuinely empty line.
+    </p>
+
+    <h3>The products model</h3>
+
+    {{code:src/models/stg_products.sql}}
+
+    <p>
+      <code>QUALIFY</code> filters on a window function without a subquery — the catalog has a
+      duplicate SKU in lowercase, and this keeps one row per SKU. It is DuckDB/Snowflake/BigQuery
+      syntax; on Postgres you would wrap it in a CTE.
+    </p>
+
+    <h3>Run the models</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>cp versions/transform_staging_only.py src/transform.py
+python -m src.transform</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>staging.stg_orders              <span class="ok">1217</span> rows
+staging.stg_products               <span class="ok">8</span> rows</pre>
+    </figure>
+
+    <p>
+      1,500 rows went in; 1,217 came out. Do not move on until you can account for the difference.
+      Classify each raw row once, in a fixed priority order, and the accounting becomes exact:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal — where did the rows go?<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+print(con.execute("""
+    with cleaned as (
+        select trim(order_id)                        as order_id,
+               try_cast(ordered_at as timestamp)     as ordered_at,
+               upper(trim(sku))                      as sku,
+               try_cast(quantity as integer)         as quantity,
+               try_cast(unit_price as decimal(10,2)) as unit_price,
+               upper(trim(currency))                 as currency,
+               lower(trim(status))                   as status
+        from raw.orders
+    ),
+    classified as (
+        select *,
+            case
+                when order_id is null                    then 'missing order_id'
+                when ordered_at is null                  then 'unparseable timestamp'
+                when sku is null                         then 'missing sku'
+                when quantity is null or quantity = 0    then 'empty quantity'
+                when unit_price is null or unit_price &lt; 0 then 'bad price'
+                when currency not in ('EUR','GBP','USD') then 'unsupported currency'
+                when status not in ('paid','refunded')   then 'unsupported status'
+                else 'ok'
+            end as reason
+        from cleaned
+    ),
+    ranked as (
+        select *, row_number() over (
+                   partition by order_id, sku order by ordered_at) as rn
+        from classified
+        where reason = 'ok'
+    )
+    select
+        (select count(*) from raw.orders)                                 as raw_rows,
+        (select count(*) from classified where reason &lt;&gt; 'ok')            as rejected,
+        (select count(*) from classified
+          where reason = 'unparseable timestamp')                         as bad_timestamps,
+        (select count(*) from classified
+          where reason = 'empty quantity')                                as empty_quantity,
+        (select count(*) from ranked where rn &gt; 1)                        as duplicate_lines,
+        (select count(*) from ranked where rn = 1)                        as staged_rows
+""").fetchall())
+con.close()
+PY</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>[(1500, 90, 61, 29, 193, 1217)]</pre>
+    </figure>
+
+    <p>
+      1,500 raw rows. 90 rejected (61 unparseable timestamps, 29 empty-quantity lines). 1,410
+      validated. 193 of those are duplicate line items. 1,217 remain.
+      <code>1500 − 90 − 193 = 1217</code>.
+    </p>
+    <p>
+      That arithmetic is the most valuable thing you can show a reviewer. "The number went down" is a
+      shrug; "the number went down by exactly these three causes" is engineering.
+    </p>
+
+    <div class="callout why">
+      <span class="tag">Why 193 duplicates?</span>
+      <p>
+        Thirty files × 6 deliberately duplicated lines = 180, plus the padded-SKU rows that collide
+        after <code>trim</code> and <code>upper</code>. Some of those also overlap with the rejected
+        rows, which is why the reason breakdown has to be mutually exclusive to add up. In your own
+        project the number will differ — what matters is that you can derive it, not guess it.
+      </p>
+    </div>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — the dedupe that eats rows</span>
+      <p>
+        Partition by <code>(order_id, sku)</code> and you keep one row per order line. If a customer
+        ever buys the same SKU twice on one order (two separate lines), this collapses them into one.
+        Real systems give each line its own <code>line_id</code>. Ours doesn't, so we choose the safer
+        of two imperfect options and write the assumption down — see step 12.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s5-a"><span class="box"></span><span class="text"><code>python -m src.transform</code> prints 1217 and 8</span></label>
+      <label class="check"><input type="checkbox" data-id="s5-b"><span class="box"></span><span class="text">Your breakdown query returns <code>(1500, 90, 61, 29, 193, 1217)</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s5-c"><span class="box"></span><span class="text">You can explain why <code>try_cast</code> is safer than <code>cast</code> here</span></label>
+      <label class="check"><input type="checkbox" data-id="s5-d"><span class="box"></span><span class="text"><code>staging.stg_products</code> has 8 rows even though the JSON has 9 objects</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: staging models with casting, dedupe and validation"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-4"><span class="dir">← Previous</span><span class="title">04 Load into the warehouse</span></a>
+      <a class="next" href="#step-6"><span class="dir">Next →</span><span class="title">06 Model the marts</span></a>
+    </div>
+  </div>
+</section>

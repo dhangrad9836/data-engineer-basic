@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference — Data Engineering Field Guide</title>
+<meta name="description" content="Glossary, SQL and DuckDB cheatsheets, troubleshooting and stretch goals for the Bluebird Bikes data pipeline project.">
+<link rel="stylesheet" href="assets/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b1017'/><path d='M8 21l6-10 4 6 6-9' stroke='%237ce38b' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap inner">
+    <a class="brand" href="index.html">
+      <span class="mark">▚</span>
+      <span class="word">Data Eng · Field Guide</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="index.html">Overview</a>
+      <a href="walkthrough.html">Walkthrough</a>
+      <a href="reference.html" aria-current="page">Reference</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap-narrow" style="padding: 56px 0 88px">
+
+  <span class="eyebrow"><span class="pulse"></span>keep this open while you build</span>
+  <h1 class="display" style="font-size: clamp(1.9rem, 3.4vw, 2.7rem); margin-bottom: 16px">Reference</h1>
+  <p class="sub" style="max-width: 64ch">
+    The vocabulary, the SQL you will reach for repeatedly, and the errors this project actually
+    produces. Everything here is used somewhere in the twelve steps.
+  </p>
+
+  <nav class="meta-chips" aria-label="On this page" style="margin-top: 26px">
+    <a class="chip" href="#glossary">Glossary</a>
+    <a class="chip" href="#sql">SQL patterns</a>
+    <a class="chip" href="#commands">Commands</a>
+    <a class="chip" href="#troubleshooting">Troubleshooting</a>
+    <a class="chip" href="#stretch">Stretch goals</a>
+    <a class="chip" href="#reading">Reading</a>
+  </nav>
+
+  <!-- ---------------------------------------------------------------- -->
+  <section class="block" id="glossary" style="border-top: none; padding-top: 56px">
+    <div class="section-head">
+      <span class="kicker">01 · vocabulary</span>
+      <h2>Glossary</h2>
+      <p>The words people use in standups, defined by what they mean in this project.</p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width: 26%">Term</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><b>Grain</b></td><td>What one row of a table represents. "One row per order line item" is a grain. Every aggregation is only as correct as its grain.</td></tr>
+          <tr><td><b>Fact</b></td><td>A table of events or measurements: one row per thing that happened, with keys to the dimensions and numbers to add up.</td></tr>
+          <tr><td><b>Dimension</b></td><td>A table of things you filter or group by: products, customers, dates. Wide, descriptive, changes slowly.</td></tr>
+          <tr><td><b>Star schema</b></td><td>A fact table joined to a handful of dimensions. Named for the picture, not the sophistication.</td></tr>
+          <tr><td><b>Surrogate key</b></td><td>An invented integer key (<code>product_key</code>) instead of the business key (<code>sku</code>). Insulates the fact table from changes to the business key.</td></tr>
+          <tr><td><b>Idempotent</b></td><td>Running it twice produces the same state as running it once. The property that makes re-runs and retries safe.</td></tr>
+          <tr><td><b>Replay</b></td><td>Re-running a pipeline over old input, usually after a bug fix. Only possible if the input was kept.</td></tr>
+          <tr><td><b>Watermark</b></td><td>A stored high-water mark — newest partition, latest timestamp — used to work out what is new next time.</td></tr>
+          <tr><td><b>Full refresh</b></td><td>Rebuild the whole table every run. Simple, correct, and eventually too expensive.</td></tr>
+          <tr><td><b>Incremental load</b></td><td>Only process what changed since last time. Cheaper, and easy to get wrong.</td></tr>
+          <tr><td><b>Upsert / MERGE</b></td><td>Update existing rows, insert new ones. Right when rows mutate in place; overkill when inputs are immutable files.</td></tr>
+          <tr><td><b>Lake vs warehouse</b></td><td>The lake holds raw files (cheap, immutable, schema-on-read). The warehouse holds typed tables you can query fast.</td></tr>
+          <tr><td><b>Partition</b></td><td>A physical slice of the data, usually by date (<code>dt=2026-11-06</code>), so you can read or replace one slice.</td></tr>
+          <tr><td><b>ETL vs ELT</b></td><td>ETL transforms before loading; ELT loads raw first and transforms in the warehouse. This project is ELT.</td></tr>
+          <tr><td><b>Orchestration</b></td><td>Running steps in dependency order, recording what happened, retrying, and alerting. Airflow's job, and <code>src/pipeline.py</code>'s job.</td></tr>
+          <tr><td><b>DAG</b></td><td>Directed acyclic graph: steps and their order, with no loops. Your <code>MODELS</code> list is a DAG written as a list.</td></tr>
+          <tr><td><b>Data quality gate</b></td><td>A check that can stop a run before bad data reaches consumers.</td></tr>
+          <tr><td><b>Severity</b></td><td>Whether a failed check stops the pipeline (<code>error</code>) or just gets reported (<code>warn</code>).</td></tr>
+          <tr><td><b>Reconciliation</b></td><td>Proving two tables agree — e.g. mart totals equal fact totals. Catches your own bugs, not the source's.</td></tr>
+          <tr><td><b>Freshness / SLA</b></td><td>How old the newest data is allowed to be before someone should be told.</td></tr>
+          <tr><td><b>Backfill</b></td><td>Processing historical periods you skipped or fixed, usually one partition at a time.</td></tr>
+          <tr><td><b>Schema drift</b></td><td>An upstream system changes its columns. <code>union_by_name</code> and explicit column lists are your first defences.</td></tr>
+          <tr><td><b>Lineage</b></td><td>The chain from source to dashboard. If you can draw it (step 12), you understand your own pipeline.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ---------------------------------------------------------------- -->
+  <section class="block" id="sql">
+    <div class="section-head">
+      <span class="kicker">02 · patterns</span>
+      <h2>SQL worth memorising</h2>
+      <p>Six patterns that cover most day-to-day transformation work.</p>
+    </div>
+
+    <h3 style="font-size: 1rem; margin: 28px 0 10px">Deduplicate on a key, keep one row</h3>
+    <figure class="code">
+      <figcaption><span class="dot"></span>SQL<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>select *
+from (
+    select *,
+           row_number() over (
+               partition by order_id, sku
+               order by ordered_at desc
+           ) as rn
+    from staging.stg_orders
+)
+where rn = 1</code></pre>
+    </figure>
+
+    <h3 style="font-size: 1rem; margin: 28px 0 10px">Deduplicate without a subquery (DuckDB, Snowflake, BigQuery)</h3>
+    <figure class="code">
+      <figcaption><span class="dot"></span>SQL<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>select *
+from staging.stg_products
+qualify row_number() over (partition by sku order by unit_cost desc) = 1</code></pre>
+    </figure>
+
+    <h3 style="font-size: 1rem; margin: 28px 0 10px">Safe casting</h3>
+    <figure class="code">
+      <figcaption><span class="dot"></span>SQL<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>select
+    try_cast(ordered_at as timestamp)      as ordered_at,   -- NULL instead of an error
+    try_cast(quantity as integer)          as quantity,
+    try_cast(unit_price as decimal(10, 2)) as unit_price
+from raw.orders</code></pre>
+    </figure>
+
+    <h3 style="font-size: 1rem; margin: 28px 0 10px">Conditional aggregation (the classic pivot)</h3>
+    <figure class="code">
+      <figcaption><span class="dot"></span>SQL<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>select
+    cast(ordered_at as date)                                  as order_date,
+    count(distinct order_id)                                  as orders,
+    sum(case when quantity &gt; 0 then quantity else 0 end)      as units_sold,
+    sum(case when status = 'refunded' then line_amount else 0 end) as refunds
+from marts.fct_orders
+group by 1
+order by 1</code></pre>
+    </figure>
+
+    <h3 style="font-size: 1rem; margin: 28px 0 10px">Reading a lake with partitions</h3>
+    <figure class="code">
+      <figcaption><span class="dot"></span>SQL — DuckDB<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>select *
+from read_csv(
+    'data/lake/orders/*/*.csv',
+    all_varchar = true,          -- raw layer stays text
+    hive_partitioning = true,    -- dt=2026-11-06 becomes a column
+    filename = true,             -- which file did this row come from?
+    union_by_name = true         -- survive column reordering
+)</code></pre>
+    </figure>
+
+    <h3 style="font-size: 1rem; margin: 28px 0 10px">A check that fails by returning rows</h3>
+    <figure class="code">
+      <figcaption><span class="dot"></span>SQL<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>-- passes when it returns zero rows
+select order_id, sku, count(*) as n
+from staging.stg_orders
+group by 1, 2
+having count(*) &gt; 1</code></pre>
+    </figure>
+  </section>
+
+  <!-- ---------------------------------------------------------------- -->
+  <section class="block" id="commands">
+    <div class="section-head">
+      <span class="kicker">03 · commands</span>
+      <h2>The commands you will type</h2>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width: 46%">Command</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">source .venv/bin/activate</td><td>Turn the virtual environment on (Windows: <code>.venv\Scripts\activate</code>)</td></tr>
+          <tr><td class="mono">pip install -r requirements.txt</td><td>Install the pinned dependencies</td></tr>
+          <tr><td class="mono">python -m src.generate_sources</td><td>Create 30 days of source CSVs and the product catalog</td></tr>
+          <tr><td class="mono">python -m src.ingest</td><td>Land new files in the lake (safe to re-run)</td></tr>
+          <tr><td class="mono">python -m src.load</td><td>Load the lake into <code>raw</code></td></tr>
+          <tr><td class="mono">python -m src.transform</td><td>Build staging, dimensions, facts and marts</td></tr>
+          <tr><td class="mono">python -m src.enrich</td><td>Refresh FX rates (falls back to the cache)</td></tr>
+          <tr><td class="mono">python -m src.quality</td><td>Run the eight quality checks</td></tr>
+          <tr><td class="mono">python -m src.pipeline run</td><td>Run every step in order, with a run log</td></tr>
+          <tr><td class="mono">python -m src.pipeline run --from transform</td><td>Start at a given step</td></tr>
+          <tr><td class="mono">python -m src.pipeline status</td><td>Show the last 20 step executions</td></tr>
+          <tr><td class="mono">python -m src.export</td><td>Write <code>docs/data.json</code> for the dashboard</td></tr>
+          <tr><td class="mono">python -m pytest -q</td><td>Run the tests</td></tr>
+          <tr><td class="mono">python -m http.server -d docs 8000</td><td>Serve the dashboard locally (needed: <code>fetch()</code> wants HTTP)</td></tr>
+          <tr><td class="mono">rm -rf data/lake data/warehouse</td><td>Full reset — delete both together, never one alone</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ---------------------------------------------------------------- -->
+  <section class="block" id="troubleshooting">
+    <div class="section-head">
+      <span class="kicker">04 · troubleshooting</span>
+      <h2>Errors this project actually produces</h2>
+      <p>Every one of these was hit while building the reference implementation.</p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width: 38%">Error</th><th>Cause and fix</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="mono">Binder Error: Unexpected prepared parameter</td>
+            <td><code>read_csv(?, …)</code> — a file path cannot be a prepared parameter. Put the glob in the SQL string, with <code>'</code> escaped as <code>''</code>.</td>
+          </tr>
+          <tr>
+            <td class="mono">IO Error: No files found that match the pattern</td>
+            <td>The lake is empty. Run <code>python -m src.ingest</code> before loading, or delete <code>data/lake</code> and start from ingest.</td>
+          </tr>
+          <tr>
+            <td class="mono">Catalog Error: Table with name products does not exist</td>
+            <td>You ran <code>transform</code> without <code>load</code>. The models assume <code>raw.products</code> exists.</td>
+          </tr>
+          <tr>
+            <td class="mono">Binder Error: Referenced column "x" not found</td>
+            <td>A stale model: the SQL changed but the table was not rebuilt, or the reverse. Re-run <code>python -m src.transform</code> (and check you did not edit the file the query expects).</td>
+          </tr>
+          <tr>
+            <td class="mono">FileNotFoundError: …/models/foo.sql</td>
+            <td>A name in <code>MODELS</code> that has no file, or the reverse. The traceback names the model — match it exactly.</td>
+          </tr>
+          <tr>
+            <td class="mono">IO Error: Could not set lock on file</td>
+            <td>Two writers on one DuckDB file. Close your notebook/REPL, or wait for the running pipeline.</td>
+          </tr>
+          <tr>
+            <td class="mono">ModuleNotFoundError: No module named 'src'</td>
+            <td>Wrong directory. <code>python -m src.x</code> must run from the project root, not from inside <code>src/</code>.</td>
+          </tr>
+          <tr>
+            <td class="mono">ImportError: cannot import name 'quality'</td>
+            <td>You added the step to <code>STEPS</code> before writing <code>quality.py</code>. Add imports in the same commit as the module.</td>
+          </tr>
+          <tr>
+            <td class="mono">FileNotFoundError: No rates API response and no cached rates</td>
+            <td>The API failed and there is no cache yet. Run <code>python -m src.enrich</code> once with network access — the fallback only works after a first success.</td>
+          </tr>
+          <tr>
+            <td class="mono">Revenue is off by ~30% / 300%</td>
+            <td>FX direction. The API gives foreign units per euro, so <code>rate_to_eur = 1 / rate</code>. Check one order by hand.</td>
+          </tr>
+          <tr>
+            <td class="mono">Quality check fails after a schema change</td>
+            <td>Correct behaviour: the check is protecting you. Fix the model, re-run, and only then widen the check.</td>
+          </tr>
+          <tr>
+            <td class="mono">Pages shows 404</td>
+            <td>Pages source must be branch <code>main</code>, folder <code>/docs</code>, and <code>docs/index.html</code> must be committed. Give the first deploy a minute.</td>
+          </tr>
+          <tr>
+            <td class="mono">Actions run fails on <code>git push</code> with 403</td>
+            <td>Missing <code>permissions: contents: write</code> in the workflow.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ---------------------------------------------------------------- -->
+  <section class="block" id="stretch">
+    <div class="section-head">
+      <span class="kicker">05 · next</span>
+      <h2>Stretch goals</h2>
+      <p>One per branch. Each is a real project in miniature, and each will show you where your design is fragile.</p>
+    </div>
+
+    <div class="grid grid-2">
+      <div class="card">
+        <span class="num">01 · CHALLENGING</span>
+        <h3>Late-arriving refunds</h3>
+        <p>
+          Refunds currently carry the order's own date. Change the generator so refunds arrive 1–9 days
+          later, then make the marts handle rows that appear in a day already published. This is the
+          single most common production surprise, and the reason nightly aggregates get resent.
+        </p>
+      </div>
+      <div class="card">
+        <span class="num">02 · MEDIUM</span>
+        <h3>A second source</h3>
+        <p>
+          Add a shipments feed with one row per shipment and join it to orders. You will immediately
+          hit the questions that matter: is it one shipment per order, what about partial shipments,
+          and how do you reconcile the two?
+        </p>
+      </div>
+      <div class="card">
+        <span class="num">03 · MEDIUM</span>
+        <h3>Alerts that reach a human</h3>
+        <p>
+          When a run fails, open a GitHub issue (or send yourself an email) from the workflow with the
+          failing check name and the run id. No alerting means nobody finds out until a dashboard looks
+          odd — which is not a monitoring strategy.
+        </p>
+      </div>
+      <div class="card">
+        <span class="num">04 · ADVANCED</span>
+        <h3>Move the models to dbt</h3>
+        <p>
+          Install <code>dbt-duckdb</code>, port the five models, and replace <code>transform.py</code>
+          with <code>dbt run</code>. Compare lineage, tests and docs. You will appreciate exactly what
+          dbt automates because you wrote the manual version.
+        </p>
+      </div>
+      <div class="card">
+        <span class="num">05 · MEDIUM</span>
+        <h3>Backfill a month</h3>
+        <p>
+          Delete one partition and rebuild it without touching the others, verifying afterwards that
+          only that day changed. Then write the same thing as a command with a <code>--date</code>
+          argument. This is what a backfill button does.
+        </p>
+      </div>
+      <div class="card">
+        <span class="num">06 · ADVANCED</span>
+        <h3>Timezones, done properly</h3>
+        <p>
+          Give orders a real UTC timestamp plus a store timezone, then define "revenue per day" in the
+          store's local day. You will discover why "day" is a business decision, not a data type.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ---------------------------------------------------------------- -->
+  <section class="block" id="reading">
+    <div class="section-head">
+      <span class="kicker">06 · reading</span>
+      <h2>Where to go after this</h2>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width: 32%">Resource</th><th>Why it is worth your time</th></tr></thead>
+        <tbody>
+          <tr><td><a href="https://duckdb.org/docs/">DuckDB documentation</a></td><td>Short, accurate, and you can run every example against your own warehouse.</td></tr>
+          <tr><td><a href="https://docs.getdbt.com/docs/build/models">dbt — models</a></td><td>The <code>ref()</code> / DAG / materialisation ideas you implemented by hand.</td></tr>
+          <tr><td><a href="https://airflow.apache.org/docs/">Airflow documentation</a></td><td>DAGs, retries, scheduling — the grown-up version of <code>pipeline.py</code>.</td></tr>
+          <tr><td><a href="https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/">Kimball techniques</a></td><td>The source of fact/dimension/grain thinking. Dense, and still right.</td></tr>
+          <tr><td><a href="https://www.dataengineeringweekly.com/">Data Engineering Weekly</a></td><td>What the industry is arguing about, once you know the vocabulary.</td></tr>
+          <tr><td><a href="https://github.com/DataTalksClub/data-engineering-zoomcamp">Data Engineering Zoomcamp</a></td><td>A free, longer course — a good next step now that you have shipped something.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pager">
+      <a href="walkthrough.html#step-1"><span class="dir">← Walkthrough</span><span class="title">Back to step 1</span></a>
+      <a class="next" href="index.html"><span class="dir">Overview →</span><span class="title">The project brief</span></a>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap inner">
+    <div>
+      <div class="mono">Data Engineering Field Guide</div>
+      <div style="margin-top:6px">Glossary, patterns, errors, next steps.</div>
+    </div>
+    <div class="mono">
+      <a href="index.html">Overview</a> ·
+      <a href="walkthrough.html">Walkthrough</a>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,183 @@
+<section class="step" id="step-2">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 2</span>
+      <span class="chip">~2.5 hours</span>
+      <span class="chip">sources</span>
+    </div>
+    <h2><span class="step-num">02</span> Generate the sources</h2>
+    <p class="lede">
+      Every pipeline starts with someone else's data. This step writes the storefront's exports —
+      thirty daily CSVs plus a product catalog — with seven specific kinds of mess baked in, so each
+      later step has a real problem to solve.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>What "source data" actually looks like when it comes from an application team</li>
+        <li>Why every pipeline needs a reproducible fixture, not a snapshot of production</li>
+        <li>How to read a schema and decide what the grain of a row is</li>
+        <li>The difference between data that is <em>wrong</em> and data that is merely <em>inconvenient</em></li>
+      </ul>
+    </div>
+
+    <h3>The two sources</h3>
+    <p>
+      <code>data/raw_exports/orders_YYYY-MM-DD.csv</code> — one file per day, written by the
+      storefront every night at 02:00. Nine columns:
+    </p>
+
+    <div class="table-wrap" style="margin: 20px 0">
+      <table>
+        <thead><tr><th>Column</th><th>Example</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">order_id</td><td class="mono">ORD-20261106-0004</td><td>One order can have several line items</td></tr>
+          <tr><td class="mono">ordered_at</td><td class="mono">2026-11-06 09:59:24</td><td>Local time, no timezone. Yes, that hurts later</td></tr>
+          <tr><td class="mono">customer_id</td><td class="mono">C1010</td><td>Sometimes blank</td></tr>
+          <tr><td class="mono">sku</td><td class="mono">BK-1002</td><td>The join key to the catalog</td></tr>
+          <tr><td class="mono">quantity</td><td class="mono">2</td><td>Negative for refunds</td></tr>
+          <tr><td class="mono">unit_price</td><td class="mono">1076.25</td><td>In the order's currency</td></tr>
+          <tr><td class="mono">currency</td><td class="mono">EUR</td><td>EUR, GBP or USD</td></tr>
+          <tr><td class="mono">channel</td><td class="mono">web</td><td>web, app or wholesale</td></tr>
+          <tr><td class="mono">status</td><td class="mono">paid</td><td>paid or refunded</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      <code>data/reference/products.json</code> — the catalog: SKU, name, category, cost. Low volume,
+      changes rarely, and is the only place category names come from.
+    </p>
+
+    <div class="callout why">
+      <span class="tag">Grain</span>
+      <p>
+        One row of the orders file is <strong>one line item on one order</strong>, not one order. The
+        same <code>order_id</code> appears on several rows when a customer buys a bike and a helmet
+        together. Write that sentence down now — "the grain is (order_id, sku)" — because every
+        aggregation you write for the rest of the project depends on it. Getting the grain wrong is
+        the single most common way to publish a wrong number.
+      </p>
+    </div>
+
+    <h3>Write the generator</h3>
+    <p>
+      In a real job this script is the storefront team's problem. You are writing it so that you can
+      delete your warehouse, re-run everything, and get byte-identical inputs — which is what makes
+      step 8's idempotency test mean anything.
+    </p>
+
+    {{code:src/generate_sources.py}}
+
+    <p>
+      Two things to note. The seed (<code>SEED = 42</code>) makes every run identical. And
+      <code>end = date.today() - timedelta(days=1)</code> means the data always ends yesterday, so the
+      freshness check you add in step 9 has something real to check.
+    </p>
+
+    <h3>Run it</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.generate_sources</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>Wrote 30 order files to /your/path/bike-pipeline/data/raw_exports
+Wrote product catalog to /your/path/bike-pipeline/data/reference/products.json
+Date range: 2026-11-06 -&gt; 2026-12-05</pre>
+    </figure>
+
+    <p>Thirty-one files, not thirty. Look at the folder:</p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>ls data/raw_exports | head -4
+ls data/raw_exports | wc -l
+head -3 data/raw_exports/orders_2026-11-06.csv</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>orders_2026-11-06.csv
+orders_2026-11-07.csv
+orders_2026-11-08.csv
+orders_2026-11-09.csv
+<span class="warn">31</span>
+
+order_id,ordered_at,customer_id,sku,quantity,unit_price,currency,channel,status
+ORD-20261106-0000,2026-11-06 06:47:17,C1031,BK-1002,2,1076.25,EUR,web,paid
+ORD-20261106-0000-R,2026-11-06 06:47:17,C1031,BK-2003,-2,107.19,EUR,web,refunded</pre>
+    </figure>
+
+    <p>
+      Note the second row: same order, separate id ending in <code>-R</code>, negative quantity,
+      <code>status = refunded</code>. That is how a return looks in this feed.
+    </p>
+    <p>
+      The 31st file is <code>orders_…_retry.csv</code>: a day the storefront re-sent, byte for byte,
+      because someone thought the export had failed. It did not. In step 3 this will be the file that
+      teaches you why you hash content instead of trusting filenames.
+    </p>
+
+    <h3>The seven messes</h3>
+    <p>
+      Open the generator and find <code>inject_mess()</code>. Every item in it is a bug you will meet
+      in production, and each one is handled by a specific step later. Do not fix them now — that is
+      the point.
+    </p>
+
+    <div class="table-wrap" style="margin: 20px 0">
+      <table>
+        <thead><tr><th>What's wrong</th><th>Looks like</th><th>Handled in</th></tr></thead>
+        <tbody>
+          <tr><td>Duplicate line items</td><td>the same order line twice in one file</td><td class="mono">step 05 · dedupe</td></tr>
+          <tr><td>Blank customer IDs</td><td><code>""</code> instead of a customer</td><td class="mono">step 05 · nullif</td></tr>
+          <tr><td>SKU not in the catalog</td><td><code>BK-9999</code></td><td class="mono">step 06 · left join</td></tr>
+          <tr><td>Padded whitespace</td><td><code>" BK-1001 "</code></td><td class="mono">step 05 · trim</td></tr>
+          <tr><td>Unparseable timestamps</td><td><code>not-a-date</code></td><td class="mono">step 05 · try_cast</td></tr>
+          <tr><td>Zero-quantity rows</td><td><code>quantity = 0</code></td><td class="mono">step 05 · filter</td></tr>
+          <tr><td>A re-sent file</td><td>identical bytes, new name</td><td class="mono">step 03 · content hash</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      There is also one honest piece of mess that is not a bug at all: <strong>refunds</strong>.
+      About 4% of line items have <code>status = refunded</code> and a negative quantity. That is how
+      the storefront models a return, and your revenue maths has to be right about it.
+    </p>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha</span>
+      <p>
+        If you re-run the generator, it overwrites the CSVs. That is fine now — but from step 3
+        onwards the lake holds the copies you actually loaded, so regenerating sources will produce
+        new files with new content hashes. If you ever want a totally clean slate, delete
+        <code>data/lake/</code> and <code>data/warehouse/</code> together, never one without the
+        other. A lake that disagrees with its manifest is a confusing place.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s2-a"><span class="box"></span><span class="text">There are 31 CSVs in <code>data/raw_exports/</code>, including one ending <code>_retry.csv</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s2-b"><span class="box"></span><span class="text">You can say out loud what one row of the orders file represents</span></label>
+      <label class="check"><input type="checkbox" data-id="s2-c"><span class="box"></span><span class="text">You found all seven messes in <code>inject_mess()</code> and know which step fixes each</span></label>
+      <label class="check"><input type="checkbox" data-id="s2-d"><span class="box"></span><span class="text">Deleting <code>data/raw_exports/</code> and re-running gives identical files (same seed)</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: generate 30 days of source exports"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-1"><span class="dir">← Previous</span><span class="title">01 Set up the project</span></a>
+      <a class="next" href="#step-3"><span class="dir">Next →</span><span class="title">03 Land files in a lake</span></a>
+    </div>
+  </div>
+</section>

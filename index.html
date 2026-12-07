@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Engineering Field Guide — build a batch pipeline in two weeks</title>
+<meta name="description" content="A guided, 12-step data engineering project: turn messy daily order exports into a tested, orchestrated warehouse with a dashboard on GitHub Pages. Python, SQL and DuckDB — no cloud account required.">
+<link rel="stylesheet" href="assets/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b1017'/><path d='M8 21l6-10 4 6 6-9' stroke='%237ce38b' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap inner">
+    <a class="brand" href="index.html">
+      <span class="mark">▚</span>
+      <span class="word">Data Eng · Field Guide</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="index.html" aria-current="page">Overview</a>
+      <a href="walkthrough.html">Walkthrough</a>
+      <a href="reference.html">Reference</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="hero">
+    <div class="wrap">
+      <span class="eyebrow"><span class="pulse"></span>12 steps · ~30 hours · fundamentals first</span>
+      <h1 class="display">Build a data pipeline you <span class="hl">actually understand.</span></h1>
+      <p class="sub">
+        A hands-on project for the first two weeks of learning data engineering: take messy daily
+        order exports from a small bike shop and turn them into a tested, incremental, scheduled
+        warehouse with a dashboard on GitHub Pages. Python, SQL and DuckDB — no cloud account,
+        no Docker, no framework you can't explain yet.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="walkthrough.html#step-1">Start with Day 1 <span class="arrow">→</span></a>
+        <a class="btn btn-ghost" href="#schedule">See the two-week plan</a>
+      </div>
+      <div class="meta-chips">
+        <span class="chip"><b>12</b> steps</span>
+        <span class="chip"><b>1 week</b> full-time · <b>2 weeks</b> at 2 h/day</span>
+        <span class="chip">Python 3.12</span>
+        <span class="chip">DuckDB + SQL</span>
+        <span class="chip">GitHub Actions</span>
+        <span class="chip accent">runs offline after setup</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="project">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">The project</span>
+        <h2>A bike shop with a spreadsheet problem</h2>
+        <p>
+          Bluebird Bikes sells bikes and parts in three currencies. Every night, their storefront
+          drops a CSV of the day's orders on a shared drive. Finance wants a daily revenue number
+          they trust. Nobody wants to open 30 CSVs in Excel.
+        </p>
+      </div>
+
+      <div class="pipe" aria-label="Pipeline architecture">
+        <div class="pipe-card">
+          <span class="stage">01 · source</span>
+          <h3>Daily CSV exports</h3>
+          <p>One file per day, plus a product catalog in JSON. Deliberately messy.</p>
+          <span class="tool">data/raw_exports/</span>
+        </div>
+        <div class="pipe-arrow" aria-hidden="true">→</div>
+        <div class="pipe-card">
+          <span class="stage">02 · lake</span>
+          <h3>Landing zone</h3>
+          <p>Immutable copies, partitioned by <code>dt=</code>, landed exactly once.</p>
+          <span class="tool">data/lake/orders/dt=…</span>
+        </div>
+        <div class="pipe-arrow" aria-hidden="true">→</div>
+        <div class="pipe-card">
+          <span class="stage">03 · warehouse</span>
+          <h3>Raw → staging</h3>
+          <p>Text in, typed out. Cast, trim, validate, deduplicate.</p>
+          <span class="tool">DuckDB · raw / staging</span>
+        </div>
+        <div class="pipe-arrow" aria-hidden="true">→</div>
+        <div class="pipe-card">
+          <span class="stage">04 · marts</span>
+          <h3>Dims, facts, marts</h3>
+          <p>A small star schema, currency-converted revenue, one row per day.</p>
+          <span class="tool">SQL models · marts</span>
+        </div>
+        <div class="pipe-arrow" aria-hidden="true">→</div>
+        <div class="pipe-card">
+          <span class="stage">05 · serve</span>
+          <h3>Published dashboard</h3>
+          <p>Export the mart to JSON; a static page draws it on GitHub Pages.</p>
+          <span class="tool">docs/data.json</span>
+        </div>
+      </div>
+
+      <p class="pipe-note">
+        Orchestrated by <code>python -m src.pipeline run</code> · scheduled by GitHub Actions ·
+        gated by 8 data quality checks.
+      </p>
+
+      <div class="grid grid-2" style="margin-top: 40px">
+        <div class="card">
+          <span class="num">WHY THIS DATASET</span>
+          <h3>Small enough to see, messy enough to matter</h3>
+          <p>
+            About 1,500 rows. You can eyeball the whole thing, and every failure is still
+            reproducible. It has duplicate line items, blank customer IDs, a SKU that no longer
+            exists in the catalog, padded whitespace, two unparseable timestamps, a re-sent file and
+            three currencies — the same six problems you meet on a real pipeline, scaled down.
+          </p>
+        </div>
+        <div class="card">
+          <span class="num">WHY THESE TOOLS</span>
+          <h3>One file, one process, no clusters</h3>
+          <p>
+            DuckDB gives you a real columnar SQL engine as a single file. GitHub Pages gives you a
+            real published dashboard for free. Everything you learn — layered models, idempotency,
+            incremental loads, quality gates, lineage — transfers directly to dbt, Airflow and
+            Snowflake, without the setup cost swallowing your first two weeks.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="outcomes">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">What you'll have</span>
+        <h2>Six things at the end that you did not have at the start</h2>
+        <p>Not a certificate. A repository you can walk someone through, line by line.</p>
+      </div>
+
+      <div class="grid grid-3">
+        <div class="card">
+          <span class="num">01</span>
+          <h3>A working end-to-end pipeline</h3>
+          <p>Source files in, a published dashboard out, one command to run the whole thing.</p>
+        </div>
+        <div class="card">
+          <span class="num">02</span>
+          <h3>A layered warehouse</h3>
+          <p><code>raw</code> → <code>staging</code> → <code>marts</code>, with a dimension, a fact table at a stated grain, and two business marts.</p>
+        </div>
+        <div class="card">
+          <span class="num">03</span>
+          <h3>Runs you can trust twice</h3>
+          <p>Idempotent ingestion and loads: run it ten times, get the same numbers. You'll prove it.</p>
+        </div>
+        <div class="card">
+          <span class="num">04</span>
+          <h3>An orchestrated, scheduled job</h3>
+          <p>A step runner with a run log, and a GitHub Actions cron that runs it nightly.</p>
+        </div>
+        <div class="card">
+          <span class="num">05</span>
+          <h3>Quality gates that can fail</h3>
+          <p>Eight checks across uniqueness, completeness, referential integrity, freshness and reconciliation — with severities.</p>
+        </div>
+        <div class="card">
+          <span class="num">06</span>
+          <h3>A README you can defend</h3>
+          <p>Architecture, grain, assumptions, known limitations, and honest answers to "what breaks if…"</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="fundamentals">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">The syllabus</span>
+        <h2>One fundamental per step</h2>
+        <p>
+          Each step introduces exactly one idea, then makes you use it. Skip one and the next
+          step stops making sense — the order is deliberate.
+        </p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Step</th><th>You build</th><th>Fundamental you'll actually understand</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono">01</td><td><b>Set up the repo</b></td><td>Project shape, environments, and the definition of done</td></tr>
+            <tr><td class="mono">02</td><td><b>Generate the sources</b></td><td>What a source system gives you, and why it is never clean</td></tr>
+            <tr><td class="mono">03</td><td><b>Land files in a lake</b></td><td>Immutability, content hashing, partitioning, idempotent ingestion</td></tr>
+            <tr><td class="mono">04</td><td><b>Load into the warehouse</b></td><td>Schemas, raw-vs-typed, provenance columns, load modes</td></tr>
+            <tr><td class="mono">05</td><td><b>Write staging models</b></td><td>Casting, <code>try_cast</code>, dedupe with window functions, rejects</td></tr>
+            <tr><td class="mono">06</td><td><b>Model a star schema</b></td><td>Grain, keys, dimensions vs facts, business logic in SQL</td></tr>
+            <tr><td class="mono">07</td><td><b>Orchestrate the run</b></td><td>Step dependencies, run logging, fail-fast, exit codes</td></tr>
+            <tr><td class="mono">08</td><td><b>Make runs incremental</b></td><td>Watermarks, new-file detection, delete-then-insert, replay safety</td></tr>
+            <tr><td class="mono">09</td><td><b>Enrich with an API</b></td><td>Retries, timeouts, caching, graceful degradation, FX direction</td></tr>
+            <tr><td class="mono">10</td><td><b>Add quality gates</b></td><td>Tests as SQL, severities, reconciliation, alerting vs stopping</td></tr>
+            <tr><td class="mono">11</td><td><b>Serve and publish</b></td><td>Exports, static hosting, scheduled CI, committing generated data</td></tr>
+            <tr><td class="mono">12</td><td><b>Document and defend</b></td><td>Lineage, assumptions, limitations, and where this maps to dbt/Airflow</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="schedule">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Schedule</span>
+        <h2>Two weeks at two hours a day</h2>
+        <p>
+          Twelve steps, roughly 30 hours including reading time. Full-time, that is one long week.
+          If you only have evenings, do one step a day and take the weekends off.
+        </p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Day</th><th>Step</th><th>Focus</th><th>Time</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono">1</td><td class="mono">01</td><td>Set up the repo, install, run your first query</td><td class="mono">2 h</td></tr>
+            <tr><td class="mono">2</td><td class="mono">02</td><td>Generate the sources and read the data like a source system</td><td class="mono">2.5 h</td></tr>
+            <tr><td class="mono">3</td><td class="mono">03</td><td>Land files in the lake, exactly once</td><td class="mono">3 h</td></tr>
+            <tr><td class="mono">4</td><td class="mono">04</td><td>Load into raw, with provenance</td><td class="mono">2.5 h</td></tr>
+            <tr><td class="mono">5</td><td class="mono">05</td><td>Staging models: cast, validate, deduplicate</td><td class="mono">3 h</td></tr>
+            <tr><td class="mono">6–7</td><td class="mono">06</td><td>Star schema, grain, and two marts</td><td class="mono">3.5 h</td></tr>
+            <tr><td class="mono">7</td><td class="mono">07</td><td>Orchestrate the whole thing</td><td class="mono">2.5 h</td></tr>
+            <tr><td class="mono">8</td><td class="mono">08</td><td>Incremental loads and replay safety</td><td class="mono">3 h</td></tr>
+            <tr><td class="mono">9</td><td class="mono">09</td><td>API enrichment with retries, caching and FX direction</td><td class="mono">3 h</td></tr>
+            <tr><td class="mono">10</td><td class="mono">10</td><td>Quality gates that can stop the pipeline</td><td class="mono">2.5 h</td></tr>
+            <tr><td class="mono">11</td><td class="mono">11</td><td>Publish the dashboard on GitHub Pages</td><td class="mono">2.5 h</td></tr>
+            <tr><td class="mono">12</td><td class="mono">12</td><td>Document, review, and write it up</td><td class="mono">2 h</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="pipe-note">Total ≈ 31 hours. Steps 6 and 7 share a day because step 7 is mostly glue.</p>
+    </div>
+  </section>
+
+  <section class="block" id="before">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">Before you start</span>
+        <h2>What you need installed</h2>
+        <p>Python 3.11+ (3.12 is what this guide was tested on), git, a code editor, and a GitHub account for step 11.</p>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card">
+          <span class="num">ASSUMED KNOWLEDGE</span>
+          <h3>You can already…</h3>
+          <ul style="margin:0;color:var(--muted);font-size:14px;line-height:1.7">
+            <li>write and run a Python function, and import one file from another</li>
+            <li>read a <code>SELECT … FROM … WHERE … GROUP BY</code> query</li>
+            <li>create a branch, commit and push with git</li>
+          </ul>
+          <p style="margin-top:14px">
+            You do <em>not</em> need to know data engineering, dbt, Airflow, Docker, cloud IAM or
+            Spark. None of them are required, and step 12 shows where they slot in later.
+          </p>
+        </div>
+        <div class="card">
+          <span class="num">CHECK</span>
+          <h3>Verify your setup</h3>
+          <p style="margin-bottom:12px">Run these three commands. If they print versions, you are ready for Day 1.</p>
+          <figure class="code" style="margin:0">
+            <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+            <pre><code>python3 --version    # 3.11 or newer
+git --version
+python3 -m venv --help | head -1</code></pre>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="how">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="kicker">How to use this guide</span>
+        <h2>Four rules that make this work</h2>
+      </div>
+      <div class="grid grid-2">
+        <div class="card">
+          <span class="num">RULE 01</span>
+          <h3>Type the code, don't paste it</h3>
+          <p>Every block is short for a reason. Typing forces you to read; pasting skips the only part that teaches you anything.</p>
+        </div>
+        <div class="card">
+          <span class="num">RULE 02</span>
+          <h3>Run the checkpoint before moving on</h3>
+          <p>Each step ends with 3–5 things you should be able to see with your own eyes. If one fails, stop — later steps assume it worked.</p>
+        </div>
+        <div class="card">
+          <span class="num">RULE 03</span>
+          <h3>Commit at the end of every day</h3>
+          <p>Each step gives you the commit message. Twelve commits is also a legible history for anyone reviewing your work.</p>
+        </div>
+        <div class="card">
+          <span class="num">RULE 04</span>
+          <h3>Break it on purpose</h3>
+          <p>Every "gotcha" box is a bug you are meant to reproduce once. Seeing the error message yourself is the point.</p>
+        </div>
+      </div>
+
+      <div class="callout why-not" style="margin-top:32px">
+        <span class="tag">Reference copy</span>
+        <p>
+          The finished version of this project lives in <code>content/code/</code> in this
+          repository. Use it the way you'd use an answer key: after your own version works, or when
+          you are genuinely stuck on a syntax error — not as a source to copy from step 1.
+        </p>
+      </div>
+
+      <div class="hero-actions" style="margin-top:28px">
+        <a class="btn btn-primary" href="walkthrough.html#step-1">Open the walkthrough <span class="arrow">→</span></a>
+        <a class="btn btn-ghost" href="reference.html">Skim the reference first</a>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap inner">
+    <div>
+      <div class="mono">Data Engineering Field Guide</div>
+      <div style="margin-top:6px">A static site. No build step, no tracking, no dependencies.</div>
+    </div>
+    <div class="mono">
+      <a href="walkthrough.html">Walkthrough</a> ·
+      <a href="reference.html">Reference</a> ·
+      <a href="https://pages.github.com/">GitHub Pages</a>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js" defer></script>
+</body>
+</html>

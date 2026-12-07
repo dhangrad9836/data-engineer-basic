@@ -1,0 +1,228 @@
+{
+  "generated_at": "2026-12-06T19:44:51+00:00",
+  "reporting_currency": "EUR",
+  "daily": [
+    {
+      "date": "2026-11-06",
+      "orders": 23,
+      "units_sold": 65,
+      "net_revenue_eur": 37276.92
+    },
+    {
+      "date": "2026-11-07",
+      "orders": 19,
+      "units_sold": 51,
+      "net_revenue_eur": 22956.22
+    },
+    {
+      "date": "2026-11-08",
+      "orders": 24,
+      "units_sold": 73,
+      "net_revenue_eur": 24700.95
+    },
+    {
+      "date": "2026-11-09",
+      "orders": 29,
+      "units_sold": 72,
+      "net_revenue_eur": 21689.1
+    },
+    {
+      "date": "2026-11-10",
+      "orders": 26,
+      "units_sold": 70,
+      "net_revenue_eur": 35907.43
+    },
+    {
+      "date": "2026-11-11",
+      "orders": 19,
+      "units_sold": 49,
+      "net_revenue_eur": 19187.04
+    },
+    {
+      "date": "2026-11-12",
+      "orders": 31,
+      "units_sold": 73,
+      "net_revenue_eur": 33657.2
+    },
+    {
+      "date": "2026-11-13",
+      "orders": 36,
+      "units_sold": 93,
+      "net_revenue_eur": 39500.65
+    },
+    {
+      "date": "2026-11-14",
+      "orders": 32,
+      "units_sold": 79,
+      "net_revenue_eur": 31328.8
+    },
+    {
+      "date": "2026-11-15",
+      "orders": 30,
+      "units_sold": 84,
+      "net_revenue_eur": 39220.21
+    },
+    {
+      "date": "2026-11-16",
+      "orders": 20,
+      "units_sold": 63,
+      "net_revenue_eur": 39345.9
+    },
+    {
+      "date": "2026-11-17",
+      "orders": 23,
+      "units_sold": 59,
+      "net_revenue_eur": 31642.32
+    },
+    {
+      "date": "2026-11-18",
+      "orders": 27,
+      "units_sold": 65,
+      "net_revenue_eur": 34493.23
+    },
+    {
+      "date": "2026-11-19",
+      "orders": 32,
+      "units_sold": 77,
+      "net_revenue_eur": 23986.62
+    },
+    {
+      "date": "2026-11-20",
+      "orders": 33,
+      "units_sold": 79,
+      "net_revenue_eur": 35898.75
+    },
+    {
+      "date": "2026-11-21",
+      "orders": 26,
+      "units_sold": 66,
+      "net_revenue_eur": 20790.54
+    },
+    {
+      "date": "2026-11-22",
+      "orders": 26,
+      "units_sold": 63,
+      "net_revenue_eur": 25416.96
+    },
+    {
+      "date": "2026-11-23",
+      "orders": 22,
+      "units_sold": 58,
+      "net_revenue_eur": 25918.22
+    },
+    {
+      "date": "2026-11-24",
+      "orders": 21,
+      "units_sold": 54,
+      "net_revenue_eur": 33026.94
+    },
+    {
+      "date": "2026-11-25",
+      "orders": 27,
+      "units_sold": 61,
+      "net_revenue_eur": 22241.13
+    },
+    {
+      "date": "2026-11-26",
+      "orders": 31,
+      "units_sold": 75,
+      "net_revenue_eur": 36737.31
+    },
+    {
+      "date": "2026-11-27",
+      "orders": 20,
+      "units_sold": 56,
+      "net_revenue_eur": 28782.46
+    },
+    {
+      "date": "2026-11-28",
+      "orders": 25,
+      "units_sold": 73,
+      "net_revenue_eur": 31039.84
+    },
+    {
+      "date": "2026-11-29",
+      "orders": 24,
+      "units_sold": 62,
+      "net_revenue_eur": 32234.04
+    },
+    {
+      "date": "2026-11-30",
+      "orders": 18,
+      "units_sold": 49,
+      "net_revenue_eur": 31271.3
+    },
+    {
+      "date": "2026-12-01",
+      "orders": 26,
+      "units_sold": 68,
+      "net_revenue_eur": 31076.05
+    },
+    {
+      "date": "2026-12-02",
+      "orders": 20,
+      "units_sold": 52,
+      "net_revenue_eur": 20267.18
+    },
+    {
+      "date": "2026-12-03",
+      "orders": 32,
+      "units_sold": 86,
+      "net_revenue_eur": 35539.07
+    },
+    {
+      "date": "2026-12-04",
+      "orders": 27,
+      "units_sold": 64,
+      "net_revenue_eur": 27060.14
+    },
+    {
+      "date": "2026-12-05",
+      "orders": 31,
+      "units_sold": 69,
+      "net_revenue_eur": 28839.46
+    }
+  ],
+  "categories": [
+    {
+      "category": "gravel",
+      "orders": 154,
+      "net_revenue_eur": 350244.3
+    },
+    {
+      "category": "mountain",
+      "orders": 155,
+      "net_revenue_eur": 281110.96
+    },
+    {
+      "category": "city",
+      "orders": 154,
+      "net_revenue_eur": 181825.18
+    },
+    {
+      "category": "accessories",
+      "orders": 150,
+      "net_revenue_eur": 26646.07
+    },
+    {
+      "category": "apparel",
+      "orders": 156,
+      "net_revenue_eur": 23639.14
+    },
+    {
+      "category": "spare-parts",
+      "orders": 298,
+      "net_revenue_eur": 22110.53
+    },
+    {
+      "category": "safety",
+      "orders": 134,
+      "net_revenue_eur": 15356.8
+    },
+    {
+      "category": "unknown",
+      "orders": 1,
+      "net_revenue_eur": 99.0
+    }
+  ]
+}

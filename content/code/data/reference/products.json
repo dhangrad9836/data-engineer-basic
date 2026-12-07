@@ -1,0 +1,56 @@
+[
+  {
+    "sku": "BK-1001",
+    "product_name": "Bluebird City 3",
+    "category": "city",
+    "unit_cost": "410.00"
+  },
+  {
+    "sku": "BK-1002",
+    "product_name": "Bluebird Trail 7",
+    "category": "mountain",
+    "unit_cost": "615.00"
+  },
+  {
+    "sku": "BK-1003",
+    "product_name": "Bluebird Gravel RS",
+    "category": "gravel",
+    "unit_cost": "780.00"
+  },
+  {
+    "sku": "BK-2001",
+    "product_name": "Featherlight Helmet",
+    "category": "safety",
+    "unit_cost": "38.50"
+  },
+  {
+    "sku": "BK-2002",
+    "product_name": "All-Weather Jacket",
+    "category": "apparel",
+    "unit_cost": "52.00"
+  },
+  {
+    "sku": "BK-2003",
+    "product_name": "Touring Pannier Pair",
+    "category": "accessories",
+    "unit_cost": "61.25"
+  },
+  {
+    "sku": "BK-3001",
+    "product_name": "Chain & Cassette Kit",
+    "category": "spare-parts",
+    "unit_cost": "24.80"
+  },
+  {
+    "sku": "BK-3002",
+    "product_name": "Tubeless Tyre 700x40",
+    "category": "spare-parts",
+    "unit_cost": "29.90"
+  },
+  {
+    "sku": "bk-1001",
+    "product_name": "Bluebird City 3 (old listing)",
+    "category": "city",
+    "unit_cost": "408.00"
+  }
+]

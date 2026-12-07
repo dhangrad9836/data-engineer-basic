@@ -1,0 +1,263 @@
+<section class="step" id="step-9">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 9</span>
+      <span class="chip">~3 hours</span>
+      <span class="chip">enrichment</span>
+    </div>
+    <h2><span class="step-num">09</span> Enrich with an API</h2>
+    <p class="lede">
+      Fetch exchange rates, and fix the deliberate currency bug from step 6. Along the way: the three
+      things you must do before calling any API from a pipeline — timeout, retry, and a fallback.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>Why an HTTP call is a different kind of dependency than a file</li>
+        <li>Timeouts and retries with backoff, and why retrying forever is worse than failing</li>
+        <li>Caching an API response so a bad day upstream doesn't stop your pipeline</li>
+        <li>Currency conversion direction — and why <code>1 / rate</code> is a real bug source</li>
+      </ul>
+    </div>
+
+    <h3>The bug you have been carrying</h3>
+    <p>
+      Your marts currently add EUR, GBP and USD together. Because most orders are EUR, the number
+      looks plausible — which is what makes this class of bug so expensive. It is out by about 1.5%:
+    </p>
+
+    <figure class="out">
+      <pre>mixed-currency total (wrong): 887,997.20
+corrected total (EUR):        901,246.36</pre>
+    </figure>
+
+    <p>
+      To fix it you need one number per foreign currency: how many euro is one unit worth? That is
+      what <a href="https://frankfurter.dev/">Frankfurter</a> publishes, free, with no API key.
+    </p>
+
+    <div class="callout why">
+      <span class="tag">Direction, once and for all</span>
+      <p>
+        The API returns rates <em>from</em> EUR: <code>{"base": "EUR", "rates": {"USD": 1.08}}</code>
+        means one euro buys 1.08 dollars. To convert a dollar amount into euro you must
+        <strong>divide</strong> by 1.08 — equivalently multiply by <code>1 / 1.08 = 0.9259</code>.
+        Getting this backwards produces a number that is wrong by the square of the rate: plausible,
+        and invisible in a chart.
+      </p>
+    </div>
+
+    <h3>Write the enrichment step</h3>
+
+    {{code:src/enrich.py}}
+
+    <p>Four decisions in this file are worth stealing for every API you ever call from a pipeline.</p>
+
+    <h4>1. A timeout, always</h4>
+    <p>
+      Without <code>timeout=</code>, a hung socket can block your pipeline indefinitely. Ten seconds
+      is generous for a rates endpoint; the default (none) is a bug.
+    </p>
+
+    <h4>2. Retry a couple of times, then stop</h4>
+    <p>
+      Three attempts with a growing pause handles blips and rate limits. Retrying forever turns a
+      five-minute outage into a stuck job that nobody notices until the dashboard is a day stale.
+    </p>
+
+    <h4>3. Validate the payload, not just the status code</h4>
+    <p>
+      A 200 with an unexpected shape is worse than a 500, because it fails later and somewhere else.
+      <code>fetch_rates()</code> checks <code>base</code> and <code>rates</code> before returning, so
+      a schema change upstream becomes a clean failure here.
+    </p>
+
+    <h4>4. Cache, so the pipeline degrades instead of dying</h4>
+    <p>
+      Every successful response is written to <code>data/lake/fx/rates_&lt;date&gt;.json</code>. If the
+      API is unreachable, <code>run()</code> falls back to the newest cached file and reports
+      <code>source: "cache"</code>. Yesterday's rates are wrong by a hair; no rates at all means no
+      numbers.
+    </p>
+
+    <h3>Run it</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.enrich</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>{'source': 'api', 'currencies': 3, 'rate_date': '2026-12-04'}</pre>
+    </figure>
+
+    <p>What ended up in the warehouse:</p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+print(con.execute("select currency, rate_to_eur, rate_date from raw.fx_rates order by 1").fetchall())
+print("1 GBP in EUR:", con.execute("select rate_to_eur from raw.fx_rates where currency = 'GBP'").fetchone()[0])
+print("check: 100 GBP is", con.execute(
+    "select round(100 * rate_to_eur, 2) from raw.fx_rates where currency = 'GBP'").fetchone()[0], "EUR")
+con.close()
+PY</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>[('EUR', 1.0, datetime.date(2026, 12, 4)), ('GBP', 1.198854, datetime.date(2026, 12, 4)), ('USD', 0.92584, datetime.date(2026, 12, 4))]
+1 GBP in EUR: 1.198854
+check: 100 GBP is 119.89 EUR</pre>
+    </figure>
+
+    <p>
+      Note <code>EUR → 1.0</code> is inserted explicitly. Without that row, a left join would leave
+      every euro order with a null rate — the most common way to make "most of the data" correct.
+    </p>
+
+    <h3>Change the models to use rates</h3>
+    <p>
+      Two changes to <code>fct_orders.sql</code>: join the rates, and convert.
+    </p>
+
+    {{code:src/models/fct_orders.sql}}
+
+    <p>
+      Then both marts switch from <code>line_amount</code> to <code>line_amount_eur</code>. The logic
+      does not change — only the unit does:
+    </p>
+
+    {{code:src/models/mart_daily_revenue.sql}}
+
+    {{code:src/models/mart_category_revenue.sql}}
+
+    <h3>Add the step to the pipeline</h3>
+    <p>
+      Enrichment has to run before <code>transform</code> reads the rates. One import and one list
+      entry change in <code>src/pipeline.py</code>:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>src/pipeline.py — new step<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>from . import db, enrich, ingest, load, transform   # + enrich
+
+STEPS = [
+    ("ingest", "Land new export files in the lake", ingest.run),
+    ("enrich", "Refresh FX rates", enrich.run),      # + this line
+    ("load", "Load lake files into the raw schema", load.run),
+    ("transform", "Build staging models, dimensions, facts and marts", transform.run),
+]</code></pre>
+    </figure>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.pipeline run --from enrich</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>run 20261206T193838
+-&gt; enrich: Refresh FX rates ... <span class="ok">ok</span> {'source': 'api', 'currencies': 3, 'rate_date': '2026-12-04'}
+-&gt; load: Load lake files into the raw schema ... <span class="ok">ok</span> {'raw_orders': 1501, 'raw_products': 9}
+-&gt; transform: Build staging models, dimensions, facts and marts ... <span class="ok">ok</span> {...}
+run 20261206T193838 succeeded</pre>
+    </figure>
+
+    <p>
+      (Your <code>raw_orders</code> is 1501 if you did the delta-file experiment in step 8, otherwise
+      1500. A quality step joins this list in step 10.)
+    </p>
+
+    <h3>Prove the cache fallback</h3>
+    <p>
+      The code path you will never test is the one that breaks at 3am. Point the client at a URL that
+      does not exist and watch the run fall back instead of dying:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import config, enrich
+
+config.FX_URL = "https://api.frankfurter.dev/v1/not-a-real-endpoint"
+print(enrich.run())          # three failed attempts (~3s), then the cache
+PY</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>{'source': <span class="warn">'cache'</span>, 'currencies': 3, 'rate_date': '2026-12-04'}</pre>
+    </figure>
+
+    <p>
+      <code>source: "cache"</code> is the signal you want in your logs: the pipeline produced numbers,
+      and you know they came from yesterday's rates rather than today's.
+    </p>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — the fallback needs a first success</span>
+      <p>
+        If you run the bad-URL demo <em>before</em> ever fetching rates successfully, you get
+        <code>FileNotFoundError: No rates API response and no cached rates</code> instead. That is
+        correct behaviour, and worth seeing once: a cache is only as good as the last successful
+        fetch. A pipeline with no history cannot degrade gracefully — it can only fail.
+      </p>
+    </div>
+
+    <h3>Pin the maths with a test</h3>
+    <p>
+      Currency direction is exactly the kind of logic that gets "fixed" by a stranger six months from
+      now. Tests are how you make that impossible.
+    </p>
+
+    {{code:tests/test_pipeline.py}}
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m pytest -q</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre><span class="ok">.....</span>                                                                    [100%]
+5 passed in 0.31s</pre>
+    </figure>
+
+    <p>
+      Five tests: four pin the cleaning rules from step 5 (dedupe, rejects, padding, refunds) and one
+      pins the rate direction. They run against an in-memory database, so they take a third of a
+      second and need no warehouse file and no network.
+    </p>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — rates move, tests must not</span>
+      <p>
+        <code>test_fx_rate_is_inverted_to_units_per_eur</code> uses a fabricated payload, not a live
+        API call. A test that hits the network is a test that fails on the train. Keep the live call
+        in the pipeline and the fixture in the test.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s9-a"><span class="box"></span><span class="text"><code>raw.fx_rates</code> has three rows, and EUR maps to exactly 1.0</span></label>
+      <label class="check"><input type="checkbox" data-id="s9-b"><span class="box"></span><span class="text">Total net revenue in EUR is now ≈901,000 — about 1.5% higher than the mixed-currency number</span></label>
+      <label class="check"><input type="checkbox" data-id="s9-c"><span class="box"></span><span class="text">The bad-URL test returns <code>'source': 'cache'</code> instead of an exception</span></label>
+      <label class="check"><input type="checkbox" data-id="s9-d"><span class="box"></span><span class="text"><code>python -m pytest -q</code> prints <code>5 passed</code></span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: FX enrichment with retries, cache fallback and tests"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-8"><span class="dir">← Previous</span><span class="title">08 Go incremental</span></a>
+      <a class="next" href="#step-10"><span class="dir">Next →</span><span class="title">10 Add quality gates</span></a>
+    </div>
+  </div>
+</section>

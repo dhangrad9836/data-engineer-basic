@@ -1,0 +1,199 @@
+<section class="step" id="step-10">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 10</span>
+      <span class="chip">~3 hours</span>
+      <span class="chip">quality</span>
+    </div>
+    <h2><span class="step-num">10</span> Add quality gates</h2>
+    <p class="lede">
+      Eight checks that can stop the pipeline. This is the difference between a job that runs and a
+      job whose output you are willing to put your name on.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>Writing checks as SQL that returns the <em>offending</em> rows</li>
+        <li>Severities: what should stop a run, and what should only be recorded</li>
+        <li>Reconciliation — proving a mart agrees with the table it came from</li>
+        <li>Volume guards and freshness checks, the two earliest warnings of a broken feed</li>
+      </ul>
+    </div>
+
+    <h3>The convention</h3>
+    <p>
+      Every check is one query. It returns the rows that <strong>break</strong> the rule, so zero rows
+      means pass. That inversion is deliberate: it makes the failing query immediately useful — run it
+      by hand and you see the bad data, not just the word "failed".
+    </p>
+
+    {{code:src/quality.py}}
+
+    <h3>The eight checks</h3>
+
+    <div class="table-wrap" style="margin: 20px 0">
+      <table>
+        <thead><tr><th>Check</th><th>Severity</th><th>Catches</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">stg_orders_line_items_unique</td><td>error</td><td>A broken dedupe silently inflating revenue</td></tr>
+          <tr><td class="mono">stg_orders_required_fields</td><td>error</td><td>Nulls that would break joins or maths downstream</td></tr>
+          <tr><td class="mono">stg_orders_currency_accepted</td><td>error</td><td>A new currency nobody taught the pipeline to convert</td></tr>
+          <tr><td class="mono">fct_orders_product_key_known</td><td>warn</td><td>Sales of SKUs missing from the catalog</td></tr>
+          <tr><td class="mono">fct_orders_fx_rate_present</td><td>error</td><td>Revenue converted with a missing rate</td></tr>
+          <tr><td class="mono">fct_orders_volume_guard</td><td>error</td><td>An empty or half-loaded feed</td></tr>
+          <tr><td class="mono">mart_daily_revenue_reconciles</td><td>error</td><td>The mart disagreeing with the fact table</td></tr>
+          <tr><td class="mono">mart_daily_revenue_fresh</td><td>warn</td><td>A feed that stopped arriving</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      Six errors, two warnings. That ratio is a judgement call, not a rule: an error means "the
+      numbers are wrong, stop", a warning means "a human should look this week". The unknown product
+      is a warning because the revenue is real even when the catalog is stale — you just don't know
+      which category to attribute it to.
+    </p>
+
+    <h3>Wire it into the run</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>src/pipeline.py — nothing new except these two lines<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>from . import db, enrich, ingest, load, quality, transform   # + quality
+
+STEPS = [
+    ...,
+    ("quality", "Run data quality gates", quality.run),        # + this line
+]</code></pre>
+    </figure>
+
+    <p>
+      <code>quality.run</code> takes the run id, so every result is attributable to one execution.
+      It raises when an error-severity check fails, which the runner already treats as a failed step.
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.pipeline run --only quality</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>run 20261206T193826
+-&gt; quality: Run data quality gates ... [<span class="ok">PASS</span>] stg_orders_line_items_unique     failed_rows=0
+[<span class="ok">PASS</span>] stg_orders_required_fields       failed_rows=0
+[<span class="ok">PASS</span>] stg_orders_currency_accepted     failed_rows=0
+[<span class="warn">WARN</span>] fct_orders_product_key_known     failed_rows=1
+[<span class="ok">PASS</span>] fct_orders_fx_rate_present       failed_rows=0
+[<span class="ok">PASS</span>] fct_orders_volume_guard          failed_rows=0
+[<span class="ok">PASS</span>] mart_daily_revenue_reconciles    failed_rows=0
+[<span class="ok">PASS</span>] mart_daily_revenue_fresh         failed_rows=0
+<span class="ok">ok</span> {'checks': 8, 'errors': 0, 'warnings': 1}
+run 20261206T193826 succeeded</pre>
+    </figure>
+
+    <p>
+      One warning, and it is the ghost SKU from step 2 doing its job. Everything else passes. Now make
+      something fail on purpose:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+con.execute("delete from raw.fx_rates")     # simulate: the rates never arrived
+con.close()
+PY
+
+python -m src.pipeline run --from transform; echo "exit code: $?"</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>-&gt; transform: Build staging models, dimensions, facts and marts ... <span class="ok">ok</span> {...}
+-&gt; quality: Run data quality gates ... [<span class="ok">PASS</span>] stg_orders_line_items_unique     failed_rows=0
+[<span class="ok">PASS</span>] stg_orders_required_fields       failed_rows=0
+[<span class="ok">PASS</span>] stg_orders_currency_accepted     failed_rows=0
+[<span class="warn">WARN</span>] fct_orders_product_key_known     failed_rows=1
+[<span class="warn">FAIL</span>] fct_orders_fx_rate_present       failed_rows=3
+[<span class="ok">PASS</span>] fct_orders_volume_guard          failed_rows=0
+[<span class="ok">PASS</span>] mart_daily_revenue_reconciles    failed_rows=0
+[<span class="ok">PASS</span>] mart_daily_revenue_fresh         failed_rows=0
+<span class="warn">FAILED</span>
+exit code: <span class="warn">1</span></pre>
+    </figure>
+
+    <p>
+      Three currencies without a rate, one failed step, exit code 1 — and the run log records exactly
+      that. This is the moment the pipeline becomes trustworthy: it would rather fail than publish a
+      number it cannot defend.
+    </p>
+
+    <p>Restore it, and note what the history now looks like:</p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.pipeline run --from enrich
+python -m src.pipeline status</code></pre>
+    </figure>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal — the quality history<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+for row in con.execute("""
+    select check_name, severity, passed, failed_rows, checked_at
+    from meta.dq_results
+    order by checked_at desc
+    limit 8
+""").fetchall():
+    print(row)
+con.close()
+PY</code></pre>
+    </figure>
+
+    <div class="callout why">
+      <span class="tag">Why the reconciliation check matters most</span>
+      <p>
+        <code>mart_daily_revenue_reconciles</code> compares <code>sum(net_revenue_eur)</code> in the
+        mart with <code>sum(line_amount_eur)</code> in the fact table. It is the check that catches
+        <em>your</em> mistakes rather than the source's: a bad join, a filter with a typo, a
+        <code>group by</code> that drops a channel. Every mart you publish should have one of these
+        pointing back at its source of truth.
+      </p>
+    </div>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — checks that always pass</span>
+      <p>
+        A quality check you have never seen fail is decoration. For each one, spend thirty seconds
+        breaking the rule on purpose (delete rows, duplicate a record, null a column) and confirm the
+        check notices. If it doesn't, your check is wrong — which is worse than having none, because
+        it comes with a false sense of safety.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s10-a"><span class="box"></span><span class="text"><code>python -m src.pipeline run --only quality</code> shows 8 checks, 1 warning, 0 errors</span></label>
+      <label class="check"><input type="checkbox" data-id="s10-b"><span class="box"></span><span class="text">Deleting the FX rates makes <code>fct_orders_fx_rate_present</code> fail and the run exit 1</span></label>
+      <label class="check"><input type="checkbox" data-id="s10-c"><span class="box"></span><span class="text"><code>meta.dq_results</code> holds one row per check per run, including the failed run</span></label>
+      <label class="check"><input type="checkbox" data-id="s10-d"><span class="box"></span><span class="text">You picked one check and proved it can fail</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: data quality gates with error and warn severities"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-9"><span class="dir">← Previous</span><span class="title">09 Enrich with an API</span></a>
+      <a class="next" href="#step-11"><span class="dir">Next →</span><span class="title">11 Serve on Pages</span></a>
+    </div>
+  </div>
+</section>

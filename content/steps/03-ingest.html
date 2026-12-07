@@ -1,0 +1,163 @@
+<section class="step" id="step-3">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 3</span>
+      <span class="chip">~3 hours</span>
+      <span class="chip">ingestion</span>
+    </div>
+    <h2><span class="step-num">03</span> Land files in a lake</h2>
+    <p class="lede">
+      Copy the source files somewhere you control, once, and keep a record of what you copied. Sounds
+      trivial. It is the step where most pipelines quietly break, by counting the same file twice.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>Why a landing zone is separate from the warehouse, and why it is append-only</li>
+        <li>Content hashing: how to recognise a file you have already seen</li>
+        <li>Hive-style partitioning (<code>dt=YYYY-MM-DD</code>) and what it buys you</li>
+        <li>What "idempotent" means in practice: run it twice, get one copy</li>
+      </ul>
+    </div>
+
+    <h3>The problem in one sentence</h3>
+    <p>
+      You will re-run this pipeline. Constantly. After a bug fix, at 3am to backfill, because someone
+      clicked the button twice. If "land the files" adds thirty files each time, your revenue number
+      doubles — and nothing crashes to tell you.
+    </p>
+    <p>
+      So the rule for this step is: <strong>a file lands exactly once, no matter how many times you
+      run the command.</strong> The way to get there is to stop trusting filenames and start
+      trusting content.
+    </p>
+
+    <div class="callout why">
+      <span class="tag">Why hash the content</span>
+      <p>
+        The retry file from step 2 has a different name and identical bytes.
+        <code>orders_2026-11-24_retry.csv</code> is not a new day's data — it is the same data with a
+        new name. Hashing the file's contents gives both copies the same fingerprint
+        (<code>sha256</code>), so the second one can be recognised and skipped. Filenames are
+        metadata; hashes are identity.
+      </p>
+    </div>
+
+    <h3>Write the ingest step</h3>
+    <p>
+      Three jobs: discover what is in the drop zone, copy anything we have not seen, and record what
+      we did in a manifest.
+    </p>
+
+    {{code:src/ingest.py}}
+
+    <p>
+      Read <code>land_file()</code> closely. It computes the hash <em>before</em> copying, checks it
+      against the manifest, and only then copies bytes into
+      <code>data/lake/orders/dt=2026-11-07/</code>. The manifest records the source name, the landed
+      path, the size and the time. That manifest is the only reason we can answer "did this file
+      already land?" without re-reading the lake.
+    </p>
+
+    <h3>Run it</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.ingest</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>seen=31  landed=<span class="ok">30</span>  skipped=<span class="ok">1</span></pre>
+    </figure>
+
+    <p>
+      Thirty landed, one skipped. That skip is the retry file, and it is the entire point of this
+      step. Now run it again, twice, and watch what happens:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.ingest
+python -m src.ingest
+find data/lake -name '*.csv' | wc -l</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>seen=31  landed=<span class="warn">0</span>  skipped=31
+seen=31  landed=<span class="warn">0</span>  skipped=31
+<span class="ok">30</span></pre>
+</figure>
+
+    <p>
+      Three runs, thirty files. That is idempotency: the <em>result</em> of running the command twice
+      is the same as running it once. Not "it didn't crash" — the same state.
+    </p>
+
+    <h3>Look at what you built</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>find data/lake -type f | sort | head -5
+python -c "import json; m=json.load(open('data/lake/orders_manifest.json')); print(len(m['files']), 'files recorded'); print(json.dumps(list(m['files'].values())[0], indent=2))"</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>data/lake/orders/dt=2026-11-06/orders_2026-11-06.csv
+data/lake/orders/dt=2026-11-07/orders_2026-11-07.csv
+data/lake/orders/dt=2026-11-08/orders_2026-11-08.csv
+data/lake/orders/dt=2026-11-09/orders_2026-11-09.csv
+data/lake/orders/dt=2026-11-10/orders_2026-11-10.csv
+30 files recorded
+{
+  "source_name": "orders_2026-11-07.csv",
+  "landed_path": "data/lake/orders/dt=2026-11-07/orders_2026-11-07.csv",
+  "bytes": 2901,
+  "landed_at": "2026-12-06T19:28:52+00:00"
+}</pre>
+    </figure>
+
+    <div class="callout why">
+      <span class="tag">Why dt= partitions</span>
+      <p>
+        The folder name is not for humans, it is for the query engine. <code>dt=2026-11-06</code> is
+        the <em>hive</em> convention: DuckDB, Spark, Athena and BigQuery all read that pattern and
+        turn it into a real column called <code>dt</code>. It also gives you a cheap way to delete a
+        bad day (drop one folder) and a cheap way to backfill one (add one folder). In step 4 you will
+        load the lake with <code>hive_partitioning = true</code> and get the column for free.
+      </p>
+    </div>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — delete and re-run</span>
+      <p>
+        Delete <code>data/lake/</code> but keep <code>data/warehouse/</code>, then ingest again. The
+        files come back — but the raw tables still hold the rows from the previous load, so step 4's
+        delete-then-insert has nothing to delete and you may double-count. Files (lake) and tables
+        (warehouse) are two different states, and only the pipeline knows how to reconcile them.
+        When in doubt, delete both and re-run from the top.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s3-a"><span class="box"></span><span class="text">First run: <code>landed=30 skipped=1</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s3-b"><span class="box"></span><span class="text">Second run: <code>landed=0 skipped=31</code>, and <code>find data/lake -name '*.csv' | wc -l</code> prints 30</span></label>
+      <label class="check"><input type="checkbox" data-id="s3-c"><span class="box"></span><span class="text">The lake has one <code>dt=</code> folder per day, and the manifest has 30 entries</span></label>
+      <label class="check"><input type="checkbox" data-id="s3-d"><span class="box"></span><span class="text">You can explain to someone why the retry file was skipped</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: idempotent ingestion into a partitioned lake"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-2"><span class="dir">← Previous</span><span class="title">02 Generate the sources</span></a>
+      <a class="next" href="#step-4"><span class="dir">Next →</span><span class="title">04 Load into the warehouse</span></a>
+    </div>
+  </div>
+</section>

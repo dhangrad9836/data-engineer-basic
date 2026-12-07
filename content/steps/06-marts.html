@@ -1,0 +1,193 @@
+<section class="step" id="step-6">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 6–7</span>
+      <span class="chip">~3.5 hours</span>
+      <span class="chip">modelling</span>
+    </div>
+    <h2><span class="step-num">06</span> Model the marts</h2>
+    <p class="lede">
+      Reshape clean line items into something a business question can be answered from: one
+      dimension, one fact table at a stated grain, and two marts. This is where a data engineer earns
+      their keep.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>Grain: the sentence that defines what one row of a table means</li>
+        <li>Dimensions vs facts, and why the split exists</li>
+        <li>Surrogate keys, and <code>left join</code> as a promise not to lose revenue</li>
+        <li>Where business logic belongs (hint: not in the dashboard)</li>
+      </ul>
+    </div>
+
+    <h3>Two tables, two jobs</h3>
+    <p>
+      A <strong>dimension</strong> describes things — products, customers, dates. It is wide, textual
+      and changes slowly. A <strong>fact</strong> records events — a line item sold at a moment in
+      time — and is long, numeric and append-only. Together they form a <em>star schema</em>: the fact
+      in the middle, dimensions around it, joined by keys.
+    </p>
+    <p>
+      Why bother, when everything is already in one staging table? Because as sources multiply you
+      need one place to answer "what is product BK-1001 called?" and one place to answer "how much did
+      we sell?" — and you need the second one to stay stable when the first changes.
+    </p>
+
+    <h3>Extend the model list</h3>
+    <p>
+      Add the four new models to <code>src/transform.py</code>, below the staging ones. Order is
+      dependency order: dimensions before the fact that joins them, facts before the marts that
+      aggregate them.
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>src/transform.py — replace MODELS<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>MODELS = [
+    ("staging", "stg_orders"),
+    ("staging", "stg_products"),
+    ("marts", "dim_products"),
+    ("marts", "fct_orders"),
+    ("marts", "mart_daily_revenue"),
+    ("marts", "mart_category_revenue"),
+]</code></pre>
+    </figure>
+
+    <h3>The dimension</h3>
+
+    {{code:src/models/dim_products.sql}}
+
+    <p>
+      <code>product_key</code> is a <strong>surrogate key</strong>: an integer we invent, rather than
+      using the business key <code>sku</code>. Real warehouses do this so a fact table joins on a
+      small integer instead of a string, and so a SKU can be reissued one day without rewriting
+      history. Here the table is tiny, so it costs nothing — but the habit is the point.
+    </p>
+
+    <h3>The fact table</h3>
+
+    {{code:versions/fct_orders_no_fx.sql|src/models/fct_orders.sql}}
+
+    <p>
+      The grain is still <strong>one row per order line item</strong>. Everything in this query either
+      keeps that grain or adds attributes to it. Nothing aggregates.
+    </p>
+    <ul>
+      <li><code>left join</code> to products, not <code>inner join</code>: the ghost SKU
+        (<code>BK-9999</code>) has no catalog row, and an inner join would <em>delete its revenue</em>
+        without telling anyone. A left join keeps the money and flags it with
+        <code>is_unknown_product</code>.</li>
+      <li><code>line_amount = quantity * unit_price</code> — negative for refunds, so a plain
+        <code>sum()</code> is already net.</li>
+      <li><code>order_date</code> is cast once, here, so every downstream model groups on the same
+        definition of "day".</li>
+    </ul>
+
+    <h3>The two marts</h3>
+    <p>
+      A mart answers a question, not a schema diagram. Question one: <em>how much did we sell each
+      day?</em>
+    </p>
+
+    {{code:versions/mart_daily_revenue_no_fx.sql|src/models/mart_daily_revenue.sql}}
+
+    <p>Question two: <em>which categories make the money?</em></p>
+
+    {{code:versions/mart_category_revenue_no_fx.sql|src/models/mart_category_revenue.sql}}
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — and yes, this one is deliberate</span>
+      <p>
+        Both marts currently add up EUR, GBP and USD as if they were the same unit. They are not. The
+        number you are about to see (887,997.20) is <strong>wrong by about 1.5%</strong>, and nothing
+        in the pipeline complains. Hold that discomfort until step 9, where exchange rates turn it
+        into the correct ~901,000. This is what "the dashboard was wrong for six weeks" looks like
+        from the inside.
+      </p>
+    </div>
+
+    <h3>Run it</h3>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python -m src.transform</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>staging.stg_orders                 1217 rows
+staging.stg_products                  8 rows
+marts.dim_products                    8 rows
+marts.fct_orders                   1217 rows
+marts.mart_daily_revenue             30 rows
+marts.mart_category_revenue           8 rows</pre>
+    </figure>
+
+    <p>Thirty days in the daily mart — one row per day, as promised. Look at it:</p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+for row in con.execute("""
+    select order_date, orders, units_sold, gross_revenue, refunds, net_revenue
+    from marts.mart_daily_revenue
+    order by order_date desc
+    limit 4
+""").fetchall():
+    print(row)
+print("unknown product lines:", con.execute(
+    "select count(*) from marts.fct_orders where is_unknown_product").fetchone()[0])
+con.close()
+PY</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>(2026-12-05, 31, 69, Decimal('28964.49'), Decimal('325.32'), Decimal('28639.17'))
+(2026-12-04, 27, 64, Decimal('28102.68'), Decimal('1478.40'), Decimal('26624.28'))
+(2026-12-03, 32, 86, Decimal('34973.85'), Decimal('193.99'), Decimal('34779.86'))
+(2026-12-02, 20, 52, Decimal('20106.34'), Decimal('239.04'), Decimal('19867.30'))
+unknown product lines: 1</pre>
+    </figure>
+
+    <p>
+      Your figures will differ from these — they depend on today's date and on live exchange rates,
+      which is exactly why this cannot be a hard-coded report — but the <em>shape</em> should match:
+      30 rows, 20–35 orders a day, refunds smaller than gross revenue, and exactly one unknown product
+      line. Ignore the unit for now; that is the bug in the box above.
+    </p>
+
+    <div class="callout why">
+      <span class="tag">Why the refunds column is separate</span>
+      <p>
+        Finance wants to see both: gross revenue tells you how much you sold, refunds tell you how
+        much came back, net is the number that hits the bank. A mart with only <code>net</code> forces
+        someone to reverse-engineer the other two. Publish the three columns, define them in the
+        README, and stop answering that question in Slack.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s6-a"><span class="box"></span><span class="text"><code>marts.fct_orders</code> has 1217 rows — the same count as staging, because the grain did not change</span></label>
+      <label class="check"><input type="checkbox" data-id="s6-b"><span class="box"></span><span class="text"><code>mart_daily_revenue</code> has 30 rows, one per day, and no gaps</span></label>
+      <label class="check"><input type="checkbox" data-id="s6-c"><span class="box"></span><span class="text">Exactly one row in <code>fct_orders</code> has <code>is_unknown_product = true</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s6-d"><span class="box"></span><span class="text">You can state the grain of the fact table in one sentence without looking</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: product dimension, order fact and two business marts"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-5"><span class="dir">← Previous</span><span class="title">05 Write staging models</span></a>
+      <a class="next" href="#step-7"><span class="dir">Next →</span><span class="title">07 Orchestrate the run</span></a>
+    </div>
+  </div>
+</section>

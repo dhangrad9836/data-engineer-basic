@@ -1,0 +1,137 @@
+<section class="step" id="step-12">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 12</span>
+      <span class="chip">~2 hours</span>
+      <span class="chip">shipping</span>
+    </div>
+    <h2><span class="step-num">12</span> Document and defend it</h2>
+    <p class="lede">
+      The last two hours decide whether this project reads as "I followed a tutorial" or "I built
+      something". Write down the assumptions you made, the things you know are broken, and where this
+      design goes next.
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>What a data project README must contain to be useful to someone else</li>
+        <li>How to state assumptions and known limitations without undermining your work</li>
+        <li>The five questions an interviewer will ask about this pipeline</li>
+        <li>Where each piece maps onto dbt, Airflow and a cloud warehouse</li>
+      </ul>
+    </div>
+
+    <h3>The README</h3>
+    <p>
+      Someone should be able to clone your repo, run three commands, and see the same numbers. That is
+      the whole test. Start from this and adjust it to what you actually built:
+    </p>
+
+    {{code:README.md|README.md}}
+
+    <h3>State your assumptions</h3>
+    <p>
+      Every pipeline encodes opinions. Writing them down is what separates a professional from a
+      tutorial-follower, and it is also how you find out which ones are wrong — a reviewer will happily
+      argue with a written assumption, but not with an implicit one.
+    </p>
+
+    <div class="table-wrap" style="margin: 20px 0">
+      <table>
+        <thead><tr><th>Assumption</th><th>Why it matters</th></tr></thead>
+        <tbody>
+          <tr><td><code>(order_id, sku)</code> uniquely identifies a line item</td><td>If a customer ever buys the same SKU twice on one order, staging silently merges the two lines</td></tr>
+          <tr><td>Negative quantity means refund, never a data error</td><td>Anything filtering on <code>quantity &gt; 0</code> overstates revenue</td></tr>
+          <tr><td>All amounts are in the order's currency, at the time of order</td><td>Historical revenue is converted at <em>today's</em> rate here; a real finance system uses the rate on the order date</td></tr>
+          <tr><td><code>dt</code> is the drop date, not the order date</td><td>Partitions are operational; business dates come from <code>ordered_at</code></td></tr>
+          <tr><td>Timestamps are local with no timezone</td><td>Orders near midnight can land on the wrong day once you expand beyond one timezone</td></tr>
+          <tr><td>Late-arriving files are not expected</td><td>A file for an old day still loads correctly (delete-then-insert), but nothing backfills the mart automatically</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Known limitations</h3>
+    <p>
+      List them before anyone else finds them. Yours should include at least: the refund-rate
+      approximation above, the missing <code>line_id</code>, no timezone handling, no alerting on
+      failure (a failed run is only visible in the Actions log), and a single-writer limitation
+      inherent to DuckDB. Naming five honest weaknesses makes the six things that work more credible,
+      not less.
+    </p>
+
+    <h3>The five questions</h3>
+    <p>
+      If you can answer these out loud, you understand the project. If you cannot, re-read the step
+      that owns the gap.
+    </p>
+
+    <div class="table-wrap" style="margin: 20px 0">
+      <table>
+        <thead><tr><th>Question</th><th>Where the answer lives</th></tr></thead>
+        <tbody>
+          <tr><td>What is the grain of your fact table, and why?</td><td>step 6 — one row per order line item</td></tr>
+          <tr><td>What happens if you run the pipeline twice in a row?</td><td>steps 3 and 8 — nothing: same rows, same numbers</td></tr>
+          <tr><td>What happens when a source file is late, duplicated, or malformed?</td><td>steps 2, 3 and 5 — skipped, deduplicated, rejected and counted</td></tr>
+          <tr><td>How do you know last night's numbers are correct?</td><td>step 10 — eight checks, including reconciliation against the fact table</td></tr>
+          <tr><td>How stale is the dashboard allowed to be?</td><td>step 10 — the freshness check warns after three days; the cron runs daily</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Where this goes next</h3>
+    <p>
+      You have built the concepts behind the tools you will be hired to use. The mapping is direct:
+    </p>
+
+    <div class="table-wrap" style="margin: 20px 0">
+      <table>
+        <thead><tr><th>What you built</th><th>Industry equivalent</th><th>What is genuinely new there</th></tr></thead>
+        <tbody>
+          <tr><td><code>src/models/*.sql</code> + <code>transform.py</code></td><td>dbt</td><td><code>ref()</code> for automatic dependency order, tests declared in YAML, docs site, incremental materialisations</td></tr>
+          <tr><td><code>src/pipeline.py</code> + run log</td><td>Airflow / Dagster / Prefect</td><td>Retries, sensors, backfills, alerting, a UI, dependency graphs across teams</td></tr>
+          <tr><td><code>src/quality.py</code></td><td>dbt tests, Great Expectations, Soda</td><td>Declarative suites, anomaly detection, alert routing</td></tr>
+          <tr><td>DuckDB file</td><td>Snowflake / BigQuery / Databricks</td><td>Warehouses, access control, cost control, concurrency, clustering</td></tr>
+          <tr><td><code>data/lake/</code></td><td>S3 / GCS + Iceberg or Delta</td><td>Object storage, table formats, schema evolution, compaction</td></tr>
+          <tr><td>GitHub Actions cron</td><td>Cloud scheduler + managed CI</td><td>Secrets, environments, approvals, on-call rotation</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      Notice what does <em>not</em> change: the lake is still immutable, the load is still idempotent,
+      the staging layer still deduplicates, the fact table still has a grain, and a mart still has to
+      reconcile. That is why this project is worth two weeks.
+    </p>
+
+    <h3>Then make it harder</h3>
+    <p>
+      Pick one from the <a href="reference.html#stretch">stretch goals</a> and do it in a new branch:
+      backfill a month of history, add a second source, alert on failure, or move the transformations
+      to dbt and compare. Each one is a real project in miniature, and each one will teach you where
+      your own design was fragile.
+    </p>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s12-a"><span class="box"></span><span class="text">README explains how to run the project in three commands, and what it produces</span></label>
+      <label class="check"><input type="checkbox" data-id="s12-b"><span class="box"></span><span class="text">Assumptions and known limitations are written down — at least five entries</span></label>
+      <label class="check"><input type="checkbox" data-id="s12-c"><span class="box"></span><span class="text">You can answer all five questions above without opening the code</span></label>
+      <label class="check"><input type="checkbox" data-id="s12-d"><span class="box"></span><span class="text">The repo is pushed, the dashboard URL works, and the Actions run is green</span></label>
+      <label class="check"><input type="checkbox" data-id="s12-e"><span class="box"></span><span class="text">Twelve commits tell the story of the build</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "docs: architecture, assumptions and limitations"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-11"><span class="dir">← Previous</span><span class="title">11 Serve on Pages</span></a>
+      <a class="next" href="#finished"><span class="dir">Finish</span><span class="title">What you have now</span></a>
+    </div>
+  </div>
+</section>

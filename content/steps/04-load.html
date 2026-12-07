@@ -1,0 +1,155 @@
+<section class="step" id="step-4">
+  <header class="step-head">
+    <div class="step-meta">
+      <span class="chip accent">Day 4</span>
+      <span class="chip">~2.5 hours</span>
+      <span class="chip">loading</span>
+    </div>
+    <h2><span class="step-num">04</span> Load into the warehouse</h2>
+    <p class="lede">
+      Get the lake into SQL, with every column kept as text and two columns of provenance. The raw
+      layer is a faithful copy — the place where you can always answer "where did this row come
+      from?".
+    </p>
+  </header>
+
+  <div class="step-body">
+
+    <div class="learn">
+      <h3>You'll learn</h3>
+      <ul>
+        <li>The raw layer rule: no cleaning, no typing, no dropping rows</li>
+        <li>How <code>read_csv</code> turns a folder tree into a table</li>
+        <li>Provenance columns: <code>_source_file</code>, <code>dt</code>, <code>_loaded_at</code></li>
+        <li>Why "load everything again" is the right first version, and when it stops being right</li>
+      </ul>
+    </div>
+
+    <h3>The raw layer rule</h3>
+    <p>
+      Three rules, and they are not negotiable:
+    </p>
+    <ol>
+      <li><strong>Everything is text.</strong> If the value is <code>43.40</code>, store the
+        characters. Typing starts in staging, where a bad cast can be fixed and re-run.</li>
+      <li><strong>Nothing is filtered.</strong> The zero-quantity row and the unparseable timestamp
+        row stay in raw. If you delete them here, you lose the ability to count how many you dropped.</li>
+      <li><strong>Every row carries its provenance.</strong> Two extra columns answer "which file, and
+        when did we load it?" without guessing.</li>
+    </ol>
+
+    <p>
+      This feels wasteful. It is not: when finance says "your number is wrong", the raw table is the
+      only place you can prove what you received.
+    </p>
+
+    <h3>Write the loader</h3>
+    <p>
+      The function below is the <em>first</em> version: it rebuilds the whole table on every run.
+      Step 8 replaces it with an incremental version — but start here, because a full refresh is
+      the correct default until proven otherwise.
+    </p>
+
+    {{code:versions/load_full_refresh.py|src/load.py (first version)}}
+
+    <p>
+      The interesting part is the <code>read_csv</code> call:
+    </p>
+    <ul>
+      <li><code>'data/lake/orders/*/*.csv'</code> — one glob, every partition, every day</li>
+      <li><code>all_varchar = true</code> — the raw-layer rule, enforced by the reader</li>
+      <li><code>hive_partitioning = true</code> — the <code>dt=2026-11-06</code> folder becomes a column</li>
+      <li><code>filename = true</code> — adds the file path, which we then reduce to a filename</li>
+      <li><code>union_by_name = true</code> — if a file one day has columns in a different order, this
+        keeps the load from exploding</li>
+    </ul>
+    <p>
+      Copy that file to <code>src/load.py</code> before you continue — it is the version you will
+      actually import in steps 5 to 7.
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>cp versions/load_full_refresh.py src/load.py
+python -m src.load</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>{'raw_orders': 1500, 'raw_products': 9}</pre>
+    </figure>
+
+    <p>
+      1,500 rows and 9 products. Now look at what actually arrived, provenance and all:
+    </p>
+
+    <figure class="code">
+      <figcaption><span class="dot"></span>terminal — query the raw table<button class="copy" type="button">Copy</button></figcaption>
+      <pre><code>python - &lt;&lt;'PY'
+from src import db
+
+con = db.connect()
+print("rows:", con.execute("select count(*) from raw.orders").fetchone()[0])
+print("files:", con.execute("select count(distinct _source_file) from raw.orders").fetchone()[0])
+for row in con.execute("""
+    select order_id, ordered_at, sku, quantity, currency, dt, _source_file
+    from raw.orders limit 3
+""").fetchall():
+    print(row)
+con.close()
+PY</code></pre>
+    </figure>
+
+    <figure class="out">
+      <pre>rows: 1500
+files: 30
+('ORD-20261106-0000', '2026-11-06 06:47:17', 'BK-1002', '2', 'EUR', '2026-11-06', 'orders_2026-11-06.csv')
+('ORD-20261106-0000-R', '2026-11-06 06:47:17', 'BK-2003', '-2', 'EUR', '2026-11-06', 'orders_2026-11-06.csv')
+('ORD-20261106-0000', '2026-11-06 06:47:17', 'BK-3001', '1', 'EUR', '2026-11-06', 'orders_2026-11-06.csv')</pre>
+    </figure>
+
+    <p>
+      Note <code>quantity</code> is <code>'2'</code>, a string. Note <code>dt</code> came from the
+      folder, not from the order. Note the refund line (<code>…-R</code>, quantity <code>'-2'</code>)
+      is present — raw keeps everything. Note 30 distinct <code>_source_file</code> values: the retry
+      file never made it into the lake, so it cannot reach the warehouse either.
+    </p>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — the one I hit writing this</span>
+      <p>
+        <code>read_csv</code> cannot take its path as a <code>?</code> prepared parameter. Writing
+        <code>read_csv(?, all_varchar = true)</code> gives you
+        <code>Binder Error: Unexpected prepared parameter. This type of statement can't be prepared!</code>
+        — the file path is part of the query's <em>plan</em>, not its data. Paste the glob into the SQL
+        string instead (with quotes escaped), which is what step 8's loader does.
+      </p>
+    </div>
+
+    <div class="callout gotcha">
+      <span class="tag">Gotcha — file lock</span>
+      <p>
+        If you run a query while the pipeline is mid-write you may see
+        <code>IO Error: Could not set lock on file</code>. DuckDB allows one writer at a time. Close
+        the other connection (or your notebook kernel) and retry.
+      </p>
+    </div>
+
+    <div class="checkpoint">
+      <h3>Checkpoint</h3>
+      <label class="check"><input type="checkbox" data-id="s4-a"><span class="box"></span><span class="text"><code>python -m src.load</code> prints <code>{'raw_orders': 1500, 'raw_products': 9}</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s4-b"><span class="box"></span><span class="text"><code>raw.orders</code> has 30 distinct <code>_source_file</code> values</span></label>
+      <label class="check"><input type="checkbox" data-id="s4-c"><span class="box"></span><span class="text">Every column in <code>raw.orders</code> is <code>VARCHAR</code> except <code>_loaded_at</code></span></label>
+      <label class="check"><input type="checkbox" data-id="s4-d"><span class="box"></span><span class="text">You can explain why the bad rows are still in raw, and where they will be removed</span></label>
+    </div>
+
+    <p class="commit">
+      <span class="label">Commit</span>
+      <code>git add -A &amp;&amp; git commit -m "feat: load lake files into a raw schema with provenance"</code>
+    </p>
+
+    <div class="pager">
+      <a href="#step-3"><span class="dir">← Previous</span><span class="title">03 Land files in a lake</span></a>
+      <a class="next" href="#step-5"><span class="dir">Next →</span><span class="title">05 Write staging models</span></a>
+    </div>
+  </div>
+</section>
